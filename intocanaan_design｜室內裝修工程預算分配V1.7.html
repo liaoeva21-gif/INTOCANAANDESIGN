@@ -142,19 +142,19 @@
                         <button onclick="applyPreset('new')" id="btnPreset-new" class="preset-btn text-left px-4 py-3 border border-brand-black ring-1 ring-brand-black bg-gray-50 rounded-md hover:bg-gray-50 transition-all">
                             <div class="font-bold text-brand-black flex justify-between items-center">
                                 <span>A. 新成屋</span>
-                                <span class="text-xs font-normal text-brand-gray bg-white px-2 py-1 rounded border border-gray-200">預設: $70,000/坪</span>
+                                <span class="text-xs font-normal text-brand-gray bg-white px-2 py-1 rounded border border-gray-200">預設: $9,000/坪</span>
                             </div>
                         </button>
                         <button onclick="applyPreset('old')" id="btnPreset-old" class="preset-btn text-left px-4 py-3 border border-gray-300 rounded-md hover:bg-gray-50 transition-all">
                             <div class="font-bold text-brand-black flex justify-between items-center">
                                 <span>B. 老屋翻新</span>
-                                <span class="text-xs font-normal text-brand-gray bg-white px-2 py-1 rounded border border-gray-200">預設: $140,000/坪</span>
+                                <span class="text-xs font-normal text-brand-gray bg-white px-2 py-1 rounded border border-gray-200">預設: $10,000/坪</span>
                             </div>
                         </button>
                         <button onclick="applyPreset('com')" id="btnPreset-com" class="preset-btn text-left px-4 py-3 border border-gray-300 rounded-md hover:bg-gray-50 transition-all">
                             <div class="font-bold text-brand-black flex justify-between items-center">
                                 <span>C. 商空 / 辦公空間</span>
-                                <span class="text-xs font-normal text-brand-gray bg-white px-2 py-1 rounded border border-gray-200">預設: $80,000/坪</span>
+                                <span class="text-xs font-normal text-brand-gray bg-white px-2 py-1 rounded border border-gray-200">預設: $10,000/坪</span>
                             </div>
                         </button>
                     </div>
@@ -176,11 +176,11 @@
                     <div class="flex justify-between items-end">
                         <label class="text-sm font-bold text-brand-black tracking-wide">工程基礎單價 (未稅)</label>
                         <div class="flex items-baseline gap-1">
-                            <input type="number" id="unitPriceInput" value="70000" min="1000" step="1000" onchange="updateUnitPrice(this.value)" class="text-xl font-bold text-right w-28 focus:outline-none bg-transparent print:border-none border-b border-gray-300"/>
+                            <input type="number" id="unitPriceInput" value="9000" min="1000" step="1000" onchange="updateUnitPrice(this.value)" class="text-xl font-bold text-right w-28 focus:outline-none bg-transparent print:border-none border-b border-gray-300"/>
                             <span class="text-sm font-bold text-brand-black">元/坪</span>
                         </div>
                     </div>
-                    <input type="range" id="unitPriceSlider" min="20000" max="200000" step="5000" value="70000" oninput="updateUnitPrice(this.value)" class="print:hidden"/>
+                    <input type="range" id="unitPriceSlider" min="1000" max="200000" step="1000" value="9000" oninput="updateUnitPrice(this.value)" class="print:hidden"/>
                 </div>
 
                 <!-- Total Summary -->
@@ -259,6 +259,31 @@
                     </tbody>
                 </table>
             </div>
+            <!-- 新增自訂工程項目 -->
+            <div class="mt-6 p-6 border border-dashed border-gray-300 rounded-lg bg-gray-50/50 print:hidden">
+                <h3 class="text-sm font-bold text-brand-black tracking-wide mb-4 flex items-center gap-2">
+                    <i data-lucide="plus-circle" class="w-4 h-4"></i> 新增自訂工程項目
+                </h3>
+                <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                    <div class="md:col-span-3">
+                        <label class="block text-xs text-brand-gray mb-1" for="newItemName">工程項目名稱</label>
+                        <input type="text" id="newItemName" maxlength="50" placeholder="例如：景觀工程" class="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:border-brand-black"/>
+                    </div>
+                    <div class="md:col-span-5">
+                        <label class="block text-xs text-brand-gray mb-1" for="newItemDesc">工程規畫重點與執行細節</label>
+                        <input type="text" id="newItemDesc" maxlength="300" placeholder="請輸入規畫重點" class="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:border-brand-black"/>
+                    </div>
+                    <div class="md:col-span-2">
+                        <label class="block text-xs text-brand-gray mb-1" for="newItemRatio">預算配比 (%)</label>
+                        <input type="number" id="newItemRatio" value="0.5" min="0" max="100" step="0.5" class="w-full border border-gray-300 rounded px-3 py-2 text-sm text-right focus:outline-none focus:border-brand-black"/>
+                    </div>
+                    <div class="md:col-span-2">
+                        <button onclick="addCustomItem()" class="w-full py-2 px-4 bg-brand-black text-white text-sm tracking-widest hover:bg-gray-800 transition-colors">新增項目</button>
+                    </div>
+                </div>
+                <p class="text-xs text-gray-500 mt-3">提示：「工程項目」與「規畫重點」可直接在表格內編輯，離開欄位即自動儲存。新增項目時，其他已啟用項目會依比例自動調降，總配比維持 100%。預算配比以 0.5% 為單位，未達單位的尾數會自動歸入「其他工程」。已鎖定的項目不會被自動調整。自訂項目可使用右側垃圾桶圖示刪除。</p>
+            </div>
+
         </div>
     </div>
 
@@ -360,7 +385,8 @@
 
             try {
                 // 1. 搜尋是否已有同名檔案 (避免重複建立，改用更新)
-                const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=name='${fileName}' and trashed=false`, {
+                const driveQuery = `name='${escapeDriveQuery(fileName)}' and trashed=false`;
+                const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(driveQuery)}`, {
                     headers: { Authorization: `Bearer ${googleAccessToken}` }
                 });
                 const searchData = await searchRes.json();
@@ -453,11 +479,11 @@
                 
                 html += `
                     <div class="flex items-center justify-between p-4 border border-gray-200 hover:border-brand-black transition-colors bg-gray-50">
-                        <div class="flex-1 cursor-pointer" onclick="downloadAndLoadDriveFile('${file.id}')">
-                            <h3 class="font-bold text-brand-black text-lg mb-1">${displayName}</h3>
+                        <div class="flex-1 cursor-pointer" onclick="downloadAndLoadDriveFile('${escapeHtml(file.id)}')">
+                            <h3 class="font-bold text-brand-black text-lg mb-1">${escapeHtml(displayName)}</h3>
                             <p class="text-xs text-gray-500"><i data-lucide="clock" class="inline w-3 h-3 mr-1"></i>最後更新：${dateStr}</p>
                         </div>
-                        <button onclick="downloadAndLoadDriveFile('${file.id}')" class="px-4 py-2 bg-brand-black text-white text-xs tracking-widest hover:bg-gray-800 transition rounded-sm">載入專案</button>
+                        <button onclick="downloadAndLoadDriveFile('${escapeHtml(file.id)}')" class="px-4 py-2 bg-brand-black text-white text-xs tracking-widest hover:bg-gray-800 transition rounded-sm">載入專案</button>
                     </div>
                 `;
             });
@@ -472,16 +498,13 @@
                 });
                 const importedState = await res.json();
 
-                if (importedState && importedState.items) {
-                    state = importedState;
-                    document.getElementById('projectName').value = state.projectName;
-                    document.getElementById('area').value = state.area;
-                    document.getElementById('areaSlider').value = state.area;
-                    document.getElementById('unitPriceInput').value = state.unitPrice;
-                    document.getElementById('unitPriceSlider').value = state.unitPrice;
-                    updateAll();
+                const clean = sanitizeState(importedState);
+                if (clean) {
+                    applyLoadedState(clean);
                     closeCloudModal();
                     alert("專案載入成功！");
+                } else {
+                    alert("檔案格式不正確。");
                 }
             } catch (error) {
                 console.error(error);
@@ -496,15 +519,15 @@
 
         const PRESETS_DATA = {
             'new': {
-                unitPrice: 70000,
+                unitPrice: 9000,
                 ratios: { 'demo': 2, 'windows': 1, 'masonry': 2, 'mep': 12, 'hvac': 15, 'ceiling': 10, 'cabinetry': 19.5, 'metal': 3, 'paint': 11, 'floor': 4, 'kitchen': 5, 'lighting': 2, 'bath': 2, 'stone': 3, 'glass': 3, 'hardware': 1.5, 'curtain': 0, 'other': 2, 'clean': 2 }
             },
             'old': {
-                unitPrice: 140000,
+                unitPrice: 10000,
                 ratios: { 'demo': 7, 'windows': 10, 'masonry': 17, 'mep': 14, 'hvac': 8, 'ceiling': 6, 'cabinetry': 12, 'metal': 2, 'paint': 7, 'floor': 5, 'kitchen': 4, 'lighting': 1.5, 'bath': 3, 'stone': 0.5, 'glass': 1, 'hardware': 0.5, 'curtain': 0, 'other': 1.5, 'clean': 1 }
             },
             'com': {
-                unitPrice: 80000,
+                unitPrice: 10000,
                 ratios: { 'demo': 6, 'windows': 2, 'masonry': 5, 'mep': 14, 'hvac': 13, 'ceiling': 11, 'cabinetry': 8, 'metal': 6, 'paint': 8, 'floor': 8, 'kitchen': 1, 'lighting': 6, 'bath': 1, 'stone': 1, 'glass': 6, 'hardware': 1, 'curtain': 0, 'other': 2, 'clean': 1 }
             }
         };
@@ -534,9 +557,243 @@
         let state = {
             projectName: '新建裝修專案',
             area: 24,
-            unitPrice: 70000,
+            unitPrice: 9000,
             items: JSON.parse(JSON.stringify(INITIAL_ITEMS))
         };
+
+        // ----------------------------------------------------
+        // 安全與輔助函式 (XSS 防護 / 匯入驗證 / CSV 防注入)
+        // ----------------------------------------------------
+        function escapeHtml(v) {
+            return String(v == null ? '' : v)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        function cleanText(v, max) {
+            if (typeof v !== 'string') return '';
+            return v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, max);
+        }
+
+        function csvCell(v) {
+            let s = String(v == null ? '' : v);
+            if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;           // 防止 CSV 公式注入
+            if (/[",\n\r]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+            return s;
+        }
+
+        function escapeDriveQuery(s) {
+            return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        }
+
+        function generateItemId(usedIds) {
+            let id;
+            do { id = 'custom_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6); }
+            while (usedIds.has(id));
+            return id;
+        }
+
+        // 驗證並清理匯入資料 (欄位結構與原本相同，另可含 isCustom)
+        function sanitizeState(raw) {
+            if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return null;
+            if (raw.items.length === 0 || raw.items.length > 200) return null;
+            const num = (v, min, max, def) => {
+                const n = Number(v);
+                return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
+            };
+            const used = new Set();
+            const items = [];
+            raw.items.forEach(it => {
+                if (!it || typeof it !== 'object') return;
+                let id = (typeof it.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(it.id)) ? it.id : '';
+                if (!id || used.has(id)) id = generateItemId(used);
+                used.add(id);
+                const clean = {
+                    id,
+                    name: cleanText(it.name, 50).replace(/\s*[\r\n]+\s*/g, ' ') || '未命名項目',
+                    desc: cleanText(it.desc, 300),
+                    ratio: num(it.ratio, 0, 100, 0),
+                    isEnabled: it.isEnabled !== false
+                };
+                if (it.isCustom === true) clean.isCustom = true;
+                if (it.isLocked === true) clean.isLocked = true;
+                if (typeof it._savedRatio === 'number' && Number.isFinite(it._savedRatio)) clean._savedRatio = num(it._savedRatio, 0, 100, 0);
+                items.push(clean);
+            });
+            if (items.length === 0) return null;
+            return {
+                projectName: cleanText(raw.projectName, 100) || '新建裝修專案',
+                area: num(raw.area, 1, 100000, 24),
+                unitPrice: num(raw.unitPrice, 1, 10000000, 9000),
+                items
+            };
+        }
+
+        function applyLoadedState(clean) {
+            state = clean;
+            document.getElementById('projectName').value = state.projectName;
+            document.getElementById('area').value = state.area;
+            document.getElementById('areaSlider').value = state.area;
+            document.getElementById('unitPriceInput').value = state.unitPrice;
+            document.getElementById('unitPriceSlider').value = state.unitPrice;
+            updateAll();
+        }
+
+        // ----------------------------------------------------
+        // 工程項目：編輯 / 新增 / 刪除
+        // ----------------------------------------------------
+        window.autoResize = function(el) {
+            el.style.height = 'auto';
+            el.style.height = el.scrollHeight + 'px';
+        }
+
+        window.handleItemEdit = function(id, field, el) {
+            const item = state.items.find(p => p.id === id);
+            if (!item || (field !== 'name' && field !== 'desc')) return;
+            let v = field === 'name'
+                ? cleanText(el.value, 50).replace(/\s*[\r\n]+\s*/g, ' ')
+                : cleanText(el.value, 300);
+            if (field === 'name' && !v) v = item.name;   // 名稱不可為空
+            item[field] = v;
+            el.value = v;
+            if (el.nextElementSibling) el.nextElementSibling.textContent = v;  // 列印用文字同步
+            renderCharts();   // 僅更新圖表標籤，避免表格重繪造成游標跳走
+        }
+
+        window.addCustomItem = function() {
+            const nameEl = document.getElementById('newItemName');
+            const descEl = document.getElementById('newItemDesc');
+            const ratioEl = document.getElementById('newItemRatio');
+            const name = cleanText(nameEl.value, 50).replace(/\s*[\r\n]+\s*/g, ' ');
+            if (!name) { alert('請輸入工程項目名稱'); nameEl.focus(); return; }
+            if (state.items.length >= 200) { alert('工程項目數量已達上限 (200)'); return; }
+            const desc = cleanText(descEl.value, 300);
+            const ratio = Math.max(0, Math.min(100, parseFloat(ratioEl.value) || 0));
+
+            const id = generateItemId(new Set(state.items.map(i => i.id)));
+            const item = { id, name, desc, ratio: 0, isEnabled: true, isCustom: true };
+            state.items.push(item);
+
+            handleRatioChange(id, ratio);   // 依 0.5% 單位配置，其他未鎖定項目自動調整
+
+            nameEl.value = ''; descEl.value = ''; ratioEl.value = RATIO_STEP;
+        }
+
+        window.deleteItem = function(id) {
+            const idx = state.items.findIndex(p => p.id === id);
+            const target = state.items[idx];
+            if (!target || !target.isCustom) return;
+            if (!confirm(`確定要刪除自訂項目「${target.name}」嗎？`)) return;
+            const freed = target.isEnabled ? target.ratio : 0;
+            state.items.splice(idx, 1);
+            if (freed > 0) {
+                const flex = state.items.filter(p => p.isEnabled && !p.isLocked);
+                redistribute(-freed, flex, getAbsorber());
+            }
+            settleAbsorber();
+            updateAll();
+        }
+
+        // ----------------------------------------------------
+        // 配比核心邏輯：0.5% 單位去尾數 / 項目鎖定 / 其他工程補差額
+        // ----------------------------------------------------
+        const RATIO_STEP = 0.5;   // 每項工程配比最小單位 (預設 0.5%)
+        const round2 = (v) => Math.round(v * 100) / 100;
+        const floorStep = (v) => Math.floor(v / RATIO_STEP + 1e-9) * RATIO_STEP;   // 自動去尾數
+
+        // 負責吸收差額的項目：優先「其他工程」；若其停用/鎖定，改用最後一個未鎖定的內建項目
+        function getAbsorber() {
+            const active = state.items.filter(i => i.isEnabled);
+            const other = active.find(i => i.id === 'other' && !i.isLocked);
+            if (other) return other;
+            const free = active.filter(i => !i.isLocked);
+            return [...free].reverse().find(i => !i.isCustom) || free[free.length - 1] || null;
+        }
+
+        // 調整配比時，將 delta 依比例分給(delta<0)或向(delta>0)未鎖定項目取得；各項調整量去尾數，尾數留給補差額項目
+        function redistribute(delta, flex, absorber) {
+            const total = flex.reduce((s, i) => s + i.ratio, 0);
+            if (total <= 0 || delta === 0) return;
+            flex.forEach(i => {
+                if (i === absorber) return;
+                const share = floorStep(Math.abs(delta) * (i.ratio / total));
+                i.ratio = Math.max(0, round2(i.ratio + (delta > 0 ? -share : share)));
+            });
+        }
+
+        // 讓補差額項目 = 100% - 其他項目合計；若不足(<0)則由未鎖定的大項目每次扣 0.5% 補足
+        function settleAbsorber(excludeId) {
+            const absorber = getAbsorber();
+            if (!absorber) return;
+            const others = state.items.filter(i => i.isEnabled && i !== absorber);
+            let rest = round2(others.reduce((s, i) => s + i.ratio, 0));
+            let guard = 0;
+            while (rest > 100 + 1e-9 && guard++ < 1000) {
+                const cand = others.filter(i => !i.isLocked && i.id !== excludeId && i.ratio > 0)
+                                   .sort((a, b) => b.ratio - a.ratio)[0];
+                if (!cand) break;
+                const cut = Math.min(RATIO_STEP, cand.ratio);
+                cand.ratio = round2(cand.ratio - cut);
+                rest = round2(rest - cut);
+            }
+            absorber.ratio = Math.max(0, round2(100 - rest));
+        }
+
+        // 未鎖定項目去尾數 (鎖定項目與補差額項目除外)，再由補差額項目承接差額
+        function normalizeRatios() {
+            const absorber = getAbsorber();
+            state.items.forEach(i => {
+                if (i.isEnabled && !i.isLocked && i !== absorber) i.ratio = floorStep(i.ratio);
+            });
+            settleAbsorber();
+        }
+
+        window.toggleLock = function(id) {
+            const t = state.items.find(p => p.id === id);
+            if (!t || !t.isEnabled || t === getAbsorber()) return;
+            t.isLocked = !t.isLocked;
+            updateAll();
+        }
+
+        window.handleToggle = function(id) {
+            const target = state.items.find(p => p.id === id);
+            if (!target) return;
+            if (target.isEnabled) {
+                const totalOther = state.items.filter(p => p.id !== id && p.isEnabled).reduce((s, i) => s + i.ratio, 0);
+                if (totalOther === 0) return;
+                const freed = target.ratio;
+                target._savedRatio = target.ratio;
+                target.isEnabled = false; target.ratio = 0; target.isLocked = false;
+                const flex = state.items.filter(p => p.isEnabled && !p.isLocked);
+                redistribute(-freed, flex, getAbsorber());
+            } else {
+                target.isEnabled = true; target.isLocked = false;
+                const absorber = getAbsorber();
+                const flex = state.items.filter(p => p.isEnabled && !p.isLocked && p.id !== id);
+                const flexTotal = flex.reduce((s, i) => s + i.ratio, 0);
+                const restore = floorStep(Math.min(target._savedRatio || RATIO_STEP, flexTotal));
+                target.ratio = restore;   // 若為補差額項目，稍後由 settleAbsorber 重新計算
+                redistribute(restore, flex, absorber);
+            }
+            settleAbsorber(id);
+            updateAll();
+        }
+
+        window.handleRatioChange = function(id, newRatioValue) {
+            const target = state.items.find(p => p.id === id);
+            if (!target || !target.isEnabled || target.isLocked || target === getAbsorber()) { updateAll(); return; }
+            const absorber = getAbsorber();
+            const flex = state.items.filter(p => p.isEnabled && !p.isLocked && p.id !== id);
+            if (flex.length === 0) { updateAll(); return; }
+            const flexTotal = flex.reduce((s, i) => s + i.ratio, 0);
+            let newRatio = floorStep(Math.max(0, Math.min(100, parseFloat(newRatioValue) || 0)));
+            newRatio = Math.min(newRatio, floorStep(target.ratio + flexTotal));   // 不可超過未鎖定項目可提供的額度
+            const delta = newRatio - target.ratio;
+            target.ratio = newRatio;
+            redistribute(delta, flex, absorber);
+            settleAbsorber(id);
+            updateAll();
+        }
 
         let barChartInstance = null;
         const formatCurrency = (val) => new Intl.NumberFormat('zh-TW').format(Math.round(val));
@@ -548,10 +805,21 @@
 
         window.applyPreset = function(type) {
             const data = PRESETS_DATA[type];
+            if (!data) return;
             state.unitPrice = data.unitPrice;
             document.getElementById('unitPriceInput').value = data.unitPrice;
             document.getElementById('unitPriceSlider').value = data.unitPrice;
-            state.items.forEach(item => { item.ratio = data.ratios[item.id] || 0; item.isEnabled = true; });
+
+            // 自訂項目與已鎖定項目保留其配比；其餘內建項目套用預設配比 (必要時等比縮放)
+            const fixed = state.items.filter(i => i.isCustom || i.isLocked);
+            fixed.forEach(i => { if (!i.isEnabled) i.ratio = i._savedRatio || 0; i.isEnabled = true; });
+            const fixedTotal = fixed.reduce((s, i) => s + i.ratio, 0);
+            const free = state.items.filter(i => !(i.isCustom || i.isLocked));
+            const presetSum = free.reduce((s, i) => s + (data.ratios[i.id] || 0), 0);
+            const factor = (fixedTotal > 0 && presetSum > 0) ? Math.max(0, 100 - fixedTotal) / presetSum : 1;
+            free.forEach(item => { item.ratio = (data.ratios[item.id] || 0) * factor; item.isEnabled = true; });
+            normalizeRatios();   // 去尾數，差額歸入其他工程
+
             document.querySelectorAll('.preset-btn').forEach(btn => btn.classList.replace('border-brand-black', 'border-gray-300'));
             document.getElementById(`btnPreset-${type}`).classList.replace('border-gray-300', 'border-brand-black');
             updateAll();
@@ -570,48 +838,9 @@
             updateAll();
         }
 
-        window.handleToggle = function(id) {
-            const target = state.items.find(p => p.id === id);
-            if (target.isEnabled) {
-                const otherEnabled = state.items.filter(p => p.id !== id && p.isEnabled);
-                const totalOtherRatio = otherEnabled.reduce((sum, item) => sum + item.ratio, 0);
-                if (totalOtherRatio === 0) return;
-                state.items.forEach(item => {
-                    if (item.id === id) { item.isEnabled = false; item._savedRatio = item.ratio; item.ratio = 0; } 
-                    else if (item.isEnabled) item.ratio += (target.ratio * (item.ratio / totalOtherRatio));
-                });
-            } else {
-                const ratioToRestore = target._savedRatio || 5;
-                const currentEnabled = state.items.filter(p => p.isEnabled);
-                const totalCurrentRatio = currentEnabled.reduce((sum, item) => sum + item.ratio, 0);
-                state.items.forEach(item => {
-                    if (item.id === id) { item.isEnabled = true; item.ratio = ratioToRestore; } 
-                    else if (item.isEnabled) item.ratio = Math.max(0, item.ratio - (ratioToRestore * (item.ratio / totalCurrentRatio)));
-                });
-            }
-            updateAll();
-        }
-
-        window.handleRatioChange = function(id, newRatioValue) {
-            let newRatio = Math.max(0, Math.min(100, parseFloat(newRatioValue) || 0));
-            const target = state.items.find(p => p.id === id);
-            if (!target || !target.isEnabled) return;
-            const diff = newRatio - target.ratio;
-            const otherEnabled = state.items.filter(p => p.id !== id && p.isEnabled);
-            const totalOtherRatio = otherEnabled.reduce((sum, item) => sum + item.ratio, 0);
-
-            if (newRatio === 100) {
-                state.items.forEach(item => { item.ratio = (item.id === id) ? 100 : 0; });
-            } else if (totalOtherRatio > 0) {
-                state.items.forEach(item => {
-                    if (item.id === id) item.ratio = newRatio;
-                    else if (item.isEnabled) item.ratio = Math.max(0, item.ratio - (diff * (item.ratio / totalOtherRatio)));
-                });
-            }
-            updateAll();
-        }
 
         function updateAll() {
+            settleAbsorber();   // 其他工程自動補足差額
             const netTotal = Math.round(state.area * state.unitPrice);
             const managementFee = Math.round(netTotal * 0.1);
             const tax = Math.round((netTotal + managementFee) * 0.05);
@@ -619,7 +848,7 @@
 
             const activeItems = state.items.filter(i => i.isEnabled);
             let runningTotal = 0;
-            let targetItemForDiff = activeItems.find(i => i.id === 'other') || activeItems[activeItems.length - 1];
+            let targetItemForDiff = getAbsorber() || activeItems[activeItems.length - 1];
 
             activeItems.forEach((item) => {
                 if (item !== targetItemForDiff) {
@@ -641,31 +870,58 @@
 
         function renderTable() {
             const tbody = document.getElementById('budgetTableBody');
+            const absorber = getAbsorber();
             let html = '', index = 1;
             state.items.forEach((item) => {
                 const isOff = !item.isEnabled;
+                const sid = escapeHtml(item.id);
+                const safeName = escapeHtml(item.name);
+                const safeDesc = escapeHtml(item.desc);
+                const isAbsorber = item === absorber;
+                const isLocked = !!item.isLocked && item.isEnabled;
+                const mkBadge = (t) => `<span class="inline-block mt-1 mr-1 text-[10px] px-2 py-0.5 border border-gray-300 rounded text-brand-gray print:hidden">${t}</span>`;
+                const badge = (item.isCustom ? mkBadge('自訂') : '') + (isLocked ? mkBadge('已鎖定') : '') + (isAbsorber ? mkBadge('自動補差額') : '');
+                const ratioDisabled = isOff || isLocked || isAbsorber;
+                const lockBtn = (!isOff && !isAbsorber)
+                    ? `<button onclick="toggleLock('${sid}')" title="${isLocked ? '解除鎖定配比' : '鎖定配比'}" class="${isLocked ? 'text-brand-black' : 'text-gray-400'} hover:text-black p-2"><i data-lucide="${isLocked ? 'lock' : 'unlock'}" class="w-5 h-5 mx-auto"></i></button>`
+                    : '';
+                const delBtn = item.isCustom
+                    ? `<button onclick="deleteItem('${sid}')" title="刪除此自訂項目" class="text-gray-400 hover:text-red-600 p-2"><i data-lucide="trash-2" class="w-5 h-5 mx-auto"></i></button>`
+                    : '';
                 html += `
-                <tr class="border-b border-gray-200 ${isOff ? 'opacity-40 bg-gray-50' : 'bg-white hover:bg-gray-50'}">
+                <tr class="border-b border-gray-200 ${isOff ? 'opacity-40 bg-gray-50' : (isLocked ? 'bg-amber-50/60' : 'bg-white hover:bg-gray-50')}">
                     <td class="py-5 px-6 text-center">${String(index++).padStart(2, '0')}</td>
-                    <td class="py-5 px-6 font-bold">${item.name}</td>
-                    <td class="py-5 px-6 text-gray-500 text-sm">${item.desc}</td>
+                    <td class="py-5 px-6 font-bold">
+                        <input type="text" maxlength="50" value="${safeName}" onchange="handleItemEdit('${sid}','name',this)" aria-label="工程項目名稱" class="w-full font-bold bg-transparent border border-gray-200 rounded px-2 py-1 focus:outline-none focus:border-brand-black print:hidden">
+                        <span class="hidden print:block font-bold">${safeName}</span>
+                        ${badge}
+                    </td>
+                    <td class="py-5 px-6 text-gray-500 text-sm">
+                        <textarea rows="2" maxlength="300" onchange="handleItemEdit('${sid}','desc',this)" oninput="autoResize(this)" aria-label="工程規畫重點" class="autosize w-full text-sm text-gray-500 bg-transparent border border-gray-200 rounded px-2 py-1 resize-none overflow-hidden focus:outline-none focus:border-brand-black print:hidden">${safeDesc}</textarea>
+                        <span class="hidden print:block whitespace-pre-wrap">${safeDesc}</span>
+                    </td>
                     <td class="py-5 px-6">
                         <div class="flex flex-col items-end gap-2">
                             <div class="flex items-center gap-1">
-                                <input type="number" value="${item.ratio.toFixed(1)}" onchange="handleRatioChange('${item.id}', this.value)" ${isOff ? 'disabled' : ''} class="w-16 bg-transparent border rounded px-2 py-1 text-sm text-right print:border-none print:p-0">
+                                <input type="number" value="${item.ratio.toFixed(1)}" step="0.5" onchange="handleRatioChange('${sid}', this.value)" ${ratioDisabled ? 'disabled' : ''} class="w-16 bg-transparent border rounded px-2 py-1 text-sm text-right print:border-none print:p-0">
                                 <span>%</span>
                             </div>
-                            <input type="range" min="0" max="100" step="0.1" value="${item.ratio}" oninput="handleRatioChange('${item.id}', this.value)" ${isOff ? 'disabled' : ''} class="w-full print:hidden">
+                            <input type="range" min="0" max="100" step="0.5" value="${item.ratio}" oninput="handleRatioChange('${sid}', this.value)" ${ratioDisabled ? 'disabled' : ''} class="w-full print:hidden">
                         </div>
                     </td>
                     <td class="py-5 px-6 text-right font-bold tracking-wide">$ ${formatCurrency(item.amount || 0)}</td>
                     <td class="py-5 px-6 text-center print:hidden">
-                        <button onclick="handleToggle('${item.id}')" class="text-gray-400 hover:text-black p-2"><i data-lucide="${isOff ? 'eye-off' : 'eye'}" class="w-5 h-5 mx-auto"></i></button>
+                        <div class="flex items-center justify-center">
+                            ${lockBtn}
+                            <button onclick="handleToggle('${sid}')" title="${isOff ? '啟用' : '停用'}" class="text-gray-400 hover:text-black p-2"><i data-lucide="${isOff ? 'eye-off' : 'eye'}" class="w-5 h-5 mx-auto"></i></button>
+                            ${delBtn}
+                        </div>
                     </td>
                 </tr>`;
             });
             tbody.innerHTML = html;
             lucide.createIcons();
+            tbody.querySelectorAll('textarea.autosize').forEach(autoResize);
         }
 
         function renderCharts() {
@@ -687,8 +943,8 @@
         // --- 本機匯出功能 ---
         window.exportToCSV = function() {
             let csvContent = "\uFEFF專案名稱,裝修坪數,每坪單價\n";
-            csvContent += `${state.projectName},${state.area},${state.unitPrice}\n\n工程項目,百分比(%),預算金額(TWD)\n`;
-            state.items.filter(i => i.isEnabled).forEach(i => csvContent += `${i.name},${i.ratio.toFixed(2)}%,${i.amount}\n`);
+            csvContent += `${csvCell(state.projectName)},${state.area},${state.unitPrice}\n\n工程項目,百分比(%),預算金額(TWD)\n`;
+            state.items.filter(i => i.isEnabled).forEach(i => csvContent += `${csvCell(i.name)},${i.ratio.toFixed(2)}%,${i.amount}\n`);
             const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
             const link = document.createElement("a");
             link.href = URL.createObjectURL(blob); link.download = `${state.projectName}_預算表.csv`; link.click();
@@ -701,21 +957,19 @@
         }
 
         window.importFromLocalJSON = function(event) {
+            const file = event.target.files[0];
+            event.target.value = '';
+            if (!file) return;
+            if (file.size > 2 * 1024 * 1024) { alert("檔案過大 (上限 2MB)。"); return; }
             const reader = new FileReader();
             reader.onload = function(e) {
                 try {
-                    const imported = JSON.parse(e.target.result);
-                    if (imported && imported.items) {
-                        state = imported;
-                        document.getElementById('projectName').value = state.projectName;
-                        document.getElementById('area').value = state.area;
-                        document.getElementById('unitPriceInput').value = state.unitPrice;
-                        updateAll(); 
-                    }
+                    const clean = sanitizeState(JSON.parse(e.target.result));
+                    if (!clean) throw new Error('invalid');
+                    applyLoadedState(clean);
                 } catch (err) { alert("檔案格式錯誤。"); }
             };
-            if(event.target.files[0]) reader.readAsText(event.target.files[0]);
-            event.target.value = '';
+            reader.readAsText(file);
         }
 
         window.addEventListener('DOMContentLoaded', window.initApp);
