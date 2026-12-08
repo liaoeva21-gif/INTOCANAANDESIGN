@@ -3,6 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- 安全性：限制可載入的腳本來源 / 連線目標 / 內嵌物件（V4.12）-->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdnjs.cloudflare.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://www.googleapis.com https://accounts.google.com; frame-src https://accounts.google.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <meta name="referrer" content="no-referrer">
     <title>INTOCANAAN DESIGN | 工程預算系統</title>
     
     <!-- 載入 Tailwind CSS -->
@@ -15,6 +18,723 @@
     
     <!-- 載入 SheetJS 用於匯出 Excel -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" charset="utf-8"></script>
+
+    <!-- 載入 ExcelJS 用於匯出「排版完成」的正式報價單 / 成本檢討表 / 比對表（V4.12）-->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js" charset="utf-8"></script>
+
+    <!-- V4.12 核心運算函式庫（毛利計算、資料清洗驗證、版本比對、Excel 產生）-->
+    <script>
+(function (root) {
+    'use strict';
+
+    /* ============================================================
+     * QuoteLib：INTOCANAAN 工程預算系統 V4.12 核心運算函式庫
+     * 純函式，不依賴 React / DOM（Excel 產生函式需傳入 ExcelJS）。
+     * ============================================================ */
+
+    var LIMITS = { MAX_ITEMS: 5000, MAX_CATS: 200, MAX_FILE_BYTES: 10 * 1024 * 1024 };
+    var CN = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十",
+        "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十",
+        "二十一", "二十二", "二十三", "二十四", "二十五", "二十六", "二十七", "二十八", "二十九", "三十"];
+    var BAD_KEYS = { '__proto__': 1, 'constructor': 1, 'prototype': 1 };
+    var STEPS = [1, 5, 10, 50, 100];
+    var NO_VENDOR = '未指定廠商';
+
+    /* ---------- 基礎工具 ---------- */
+    function num(v, d) {
+        var n = typeof v === 'number' ? v : (typeof v === 'string' ? parseFloat(v.replace(/,/g, '')) : NaN);
+        if (!isFinite(n) || Math.abs(n) > 1e12) return d === undefined ? 0 : d;
+        return n;
+    }
+    function str(v, max) {
+        if (v === null || v === undefined || typeof v === 'object') return '';
+        var s = String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+        return s.length > max ? s.slice(0, max) : s;
+    }
+    var _seq = 0;
+    function genId() {
+        _seq = (_seq + 1) % 1000000;
+        return Date.now().toString(36) + _seq.toString(36) + Math.random().toString(36).slice(2, 7);
+    }
+    function safeFileName(s) {
+        var t = String(s || '').replace(/[\\\/:*?"<>|\u0000-\u001F]/g, '_').trim();
+        return t || '未命名專案';
+    }
+    function sheetName(s) {
+        return (String(s || '').replace(/[\\\/\?\*\[\]:]/g, '_').slice(0, 31)) || 'Sheet';
+    }
+
+    /* ---------- 工項計算 ---------- */
+    function costQtyOf(it) { return it.costDiff ? num(it.costQty, num(it.quantity)) : num(it.quantity); }
+    function costUnitOf(it) { return (it.costDiff && it.costUnit) ? it.costUnit : (it.unit || ''); }
+    function costTotal(it) { return costQtyOf(it) * num(it.unitCost); }
+    // 隱藏於報價單的工項：對業主報價恆為 0，僅計入成本
+    function priceTotal(it) { return it.hideInQuote ? 0 : num(it.quantity) * num(it.unitPrice); }
+
+    // 毛利率(%)。無法計算時回傳 null
+    function marginPct(it) {
+        if (it.hideInQuote) return null;
+        var q = num(it.quantity), up = num(it.unitPrice);
+        if (q > 0) {
+            var p = q * up;
+            return p > 0 ? ((p - costTotal(it)) / p) * 100 : null;
+        }
+        if (!it.costDiff && up > 0) return ((up - num(it.unitCost)) / up) * 100;
+        return null;
+    }
+
+    // 依目標毛利率計算「整數」單位報價；成本為 0 / 無法計算時回傳 null
+    function calcAutoUnitPrice(it, targetMarginPct, step) {
+        var m = Math.min(Math.max(num(targetMarginPct, 20), 0), 99.9) / 100;
+        var st = STEPS.indexOf(step) >= 0 ? step : 1;
+        var uc = num(it.unitCost);
+        if (uc <= 0) return null;
+        var raw;
+        if (it.costDiff) {
+            var cq = costQtyOf(it);
+            if (cq <= 0) return null;
+            var q = num(it.quantity);
+            raw = (cq * uc) / (1 - m) / (q > 0 ? q : 1);
+        } else {
+            raw = uc / (1 - m);
+        }
+        var up = Math.round(raw / st) * st;
+        if (up <= 0) up = st;
+        return up;
+    }
+
+    function computeTotals(items, mgmtRate, designFee, includeTax) {
+        var cost = 0, net = 0;
+        for (var i = 0; i < items.length; i++) { cost += costTotal(items[i]); net += priceTotal(items[i]); }
+        var managementFee = Math.round(net * (num(mgmtRate) / 100));
+        var taxBase = net + managementFee + num(designFee);
+        var tax = includeTax ? Math.round(taxBase * 0.05) : 0;
+        return { totalCost: cost, netTotalPrice: net, managementFee: managementFee, designFee: num(designFee),
+            tax: tax, grossTotal: taxBase + tax, profit: net - cost };
+    }
+
+    /* ---------- 匯入資料清洗 / 驗證（防 XSS、原型污染、超大檔） ---------- */
+    function sanitizeItem(raw, seen) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+        var id = str(raw.id, 64);
+        if (!id || seen[id]) id = genId();
+        seen[id] = 1;
+        var it = {
+            id: id,
+            sheetName: str(raw.sheetName, 100) || '未分類',
+            status: str(raw.status, 20) || '○○',
+            name: str(raw.name, 500),
+            category: str(raw.category, 200),
+            provider: str(raw.provider, 200),
+            internalNote: str(raw.internalNote, 3000),
+            note: str(raw.note, 3000),
+            quantity: num(raw.quantity),
+            unit: raw.unit === undefined || raw.unit === null ? '式' : str(raw.unit, 20),
+            unitCost: num(raw.unitCost),
+            unitPrice: num(raw.unitPrice)
+        };
+        // V4.12 新增欄位：僅在來源檔存在時才寫入，舊檔完全不受影響
+        if (raw.hideInQuote === true) it.hideInQuote = true;
+        if (raw.costDiff === true) {
+            it.costDiff = true;
+            it.costQty = num(raw.costQty, it.quantity);
+            it.costUnit = str(raw.costUnit, 20);
+        }
+        if (typeof raw.autoPrice === 'boolean') it.autoPrice = raw.autoPrice;
+        return it;
+    }
+
+    function sanitizeProject(parsed, defaultCategories) {
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('不是有效的專案檔（需為 JSON 物件）');
+        if (parsed.items === undefined && parsed.projectInfo === undefined && parsed.categories === undefined) {
+            throw new Error('不是有效的專案檔（找不到 items / projectInfo / categories）');
+        }
+        var out = {};
+        if (parsed.projectInfo !== undefined) {
+            var pi = parsed.projectInfo;
+            if (!pi || typeof pi !== 'object' || Array.isArray(pi)) throw new Error('projectInfo 格式錯誤');
+            out.projectInfo = {
+                projectId: str(pi.projectId, 100),
+                projectName: str(pi.projectName, 200),
+                budgetTitle: str(pi.budgetTitle, 200),
+                date: str(pi.date, 20),
+                notes: pi.notes !== undefined ? str(pi.notes, 20000) : undefined
+            };
+        }
+        if (parsed.items !== undefined) {
+            if (!Array.isArray(parsed.items)) throw new Error('items 必須為陣列');
+            if (parsed.items.length > LIMITS.MAX_ITEMS) throw new Error('工項數量超過上限 ' + LIMITS.MAX_ITEMS);
+            var seen = Object.create(null);
+            out.items = parsed.items.map(function (r) { return sanitizeItem(r, seen); }).filter(Boolean);
+        }
+        if (parsed.targetBudgets !== undefined && parsed.targetBudgets && typeof parsed.targetBudgets === 'object' && !Array.isArray(parsed.targetBudgets)) {
+            var tb = {};
+            Object.keys(parsed.targetBudgets).forEach(function (k) {
+                if (BAD_KEYS[k]) return;
+                var v = num(parsed.targetBudgets[k], NaN);
+                if (isFinite(v)) tb[str(k, 100)] = v;
+            });
+            out.targetBudgets = tb;
+        }
+        if (parsed.managementFeeRate !== undefined) out.managementFeeRate = Math.min(Math.max(num(parsed.managementFeeRate), 0), 100);
+        if (parsed.includeTax !== undefined) out.includeTax = !!parsed.includeTax;
+        if (parsed.designFee !== undefined) out.designFee = num(parsed.designFee);
+        if (parsed.targetMargin !== undefined) out.targetMargin = Math.min(Math.max(num(parsed.targetMargin, 20), 0), 95);
+        if (parsed.roundStep !== undefined) out.roundStep = STEPS.indexOf(num(parsed.roundStep)) >= 0 ? num(parsed.roundStep) : 1;
+
+        var cats = [];
+        if (Array.isArray(parsed.categories)) {
+            var cs = Object.create(null);
+            parsed.categories.forEach(function (c) {
+                var s = str(c, 100).trim();
+                if (s && !cs[s] && cats.length < LIMITS.MAX_CATS) { cs[s] = 1; cats.push(s); }
+            });
+        }
+        if (cats.length === 0) {
+            cats = (out.items && out.items.length > 0)
+                ? out.items.reduce(function (a, i) { if (a.indexOf(i.sheetName) < 0) a.push(i.sheetName); return a; }, [])
+                : (defaultCategories || []).slice();
+        }
+        // 補齊：工項所屬分頁若不在分頁清單中，會造成成本被計入卻看不到，故自動補上
+        if (out.items) out.items.forEach(function (i) { if (cats.indexOf(i.sheetName) < 0 && cats.length < LIMITS.MAX_CATS) cats.push(i.sheetName); });
+        out.categories = cats;
+        return out;
+    }
+
+    /* ---------- 廠商分類統計 ---------- */
+    function vendorName(p) {
+        var s = String(p || '').replace(/\s+/g, ' ').trim();
+        return s || NO_VENDOR;
+    }
+    function groupByVendor(items, categories) {
+        var vm = new Map();
+        items.forEach(function (it) {
+            var v = vendorName(it.provider);
+            if (!vm.has(v)) vm.set(v, { vendor: v, count: 0, cost: 0, price: 0, cats: new Map() });
+            var V = vm.get(v);
+            var sh = it.sheetName || '未分類';
+            if (!V.cats.has(sh)) V.cats.set(sh, { sheet: sh, count: 0, cost: 0, price: 0, items: [] });
+            var C = V.cats.get(sh);
+            var c = costTotal(it), p = priceTotal(it);
+            V.count++; V.cost += c; V.price += p;
+            C.count++; C.cost += c; C.price += p; C.items.push(it);
+        });
+        var order = categories || [];
+        var list = Array.from(vm.values()).map(function (V) {
+            var cats = Array.from(V.cats.values()).sort(function (a, b) {
+                var ia = order.indexOf(a.sheet), ib = order.indexOf(b.sheet);
+                return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
+            });
+            return { vendor: V.vendor, count: V.count, cost: V.cost, price: V.price, cats: cats };
+        });
+        list.sort(function (a, b) { return b.cost - a.cost || a.vendor.localeCompare(b.vendor, 'zh-Hant'); });
+        return list;
+    }
+
+    /* ---------- 版本比對 ---------- */
+    function normName(s) { return String(s || '').replace(/\s+/g, '').toLowerCase(); }
+    var EPS = 1e-9;
+    function diffFieldList(internal) {
+        var f = [
+            ['name', '項目', 's'], ['sheetName', '工程分頁', 's'], ['category', '分類', 's'], ['note', '備註', 's'],
+            ['quantity', '數量', 'n'], ['unit', '單位', 's'], ['unitPrice', '單價', 'n']
+        ];
+        if (internal) {
+            f.push(['provider', '廠商', 's'], ['unitCost', '單位成本', 'n'],
+                ['__costQty', '成本數量', 'n'], ['__costUnit', '成本單位', 's'], ['__hidden', '隱藏於報價', 's']);
+        }
+        return f;
+    }
+    function fieldVal(it, key) {
+        if (key === '__costQty') return costQtyOf(it);
+        if (key === '__costUnit') return costUnitOf(it);
+        if (key === '__hidden') return it.hideInQuote ? '是' : '否';
+        return it[key];
+    }
+
+    // o: { prev:{items,categories,managementFeeRate,designFee,includeTax}, cur:{...}, includeInternal, manualPairs:{curId:prevId}, showUnchanged }
+    function buildDiff(o) {
+        var internal = !!o.includeInternal;
+        var elig = function (it) { return internal || !it.hideInQuote; };
+        var P = o.prev.items.filter(elig), C = o.cur.items.filter(elig);
+
+        var prevById = Object.create(null);
+        P.forEach(function (p) { prevById[p.id] = p; });
+        var usedPrev = Object.create(null), curPaired = Object.create(null), pairs = [];
+
+        var manual = o.manualPairs || {};
+        C.forEach(function (c) {
+            var pid = manual[c.id];
+            if (pid && prevById[pid] && !usedPrev[pid]) {
+                usedPrev[pid] = 1; curPaired[c.id] = 1; pairs.push({ prev: prevById[pid], cur: c, manual: true });
+            }
+        });
+        C.forEach(function (c) {
+            if (curPaired[c.id]) return;
+            var p = prevById[c.id];
+            if (p && !usedPrev[p.id]) { usedPrev[p.id] = 1; curPaired[c.id] = 1; pairs.push({ prev: p, cur: c }); }
+        });
+        var queue = Object.create(null);
+        P.forEach(function (p) {
+            if (usedPrev[p.id]) return;
+            var nm = normName(p.name); if (!nm) return;
+            var k = normName(p.sheetName) + '|' + nm;
+            (queue[k] = queue[k] || []).push(p);
+        });
+        C.forEach(function (c) {
+            if (curPaired[c.id]) return;
+            var nm = normName(c.name); if (!nm) return;
+            var k = normName(c.sheetName) + '|' + nm;
+            var q = queue[k];
+            if (q && q.length) { var p = q.shift(); usedPrev[p.id] = 1; curPaired[c.id] = 1; pairs.push({ prev: p, cur: c }); }
+        });
+
+        var fields = diffFieldList(internal);
+        var rows = [];
+        pairs.forEach(function (pr) {
+            var changes = [];
+            fields.forEach(function (f) {
+                var a = fieldVal(pr.prev, f[0]), b = fieldVal(pr.cur, f[0]);
+                var diff = f[2] === 'n' ? Math.abs(num(a) - num(b)) > EPS : String(a || '') !== String(b || '');
+                if (diff) changes.push({ key: f[0], label: f[1], from: a, to: b });
+            });
+            var pp = priceTotal(pr.prev), cp = priceTotal(pr.cur);
+            rows.push({ type: changes.length ? 'modified' : 'same', sheet: pr.cur.sheetName, prev: pr.prev, cur: pr.cur, changes: changes,
+                manual: !!pr.manual, prevPrice: pp, curPrice: cp, delta: cp - pp,
+                prevCost: costTotal(pr.prev), curCost: costTotal(pr.cur), costDelta: costTotal(pr.cur) - costTotal(pr.prev) });
+        });
+        C.forEach(function (c) {
+            if (curPaired[c.id]) return;
+            var cp = priceTotal(c);
+            rows.push({ type: 'added', sheet: c.sheetName, prev: null, cur: c, changes: [], prevPrice: 0, curPrice: cp, delta: cp,
+                prevCost: 0, curCost: costTotal(c), costDelta: costTotal(c) });
+        });
+        P.forEach(function (p) {
+            if (usedPrev[p.id]) return;
+            var pp = priceTotal(p);
+            rows.push({ type: 'removed', sheet: p.sheetName, prev: p, cur: null, changes: [], prevPrice: pp, curPrice: 0, delta: -pp,
+                prevCost: costTotal(p), curCost: 0, costDelta: -costTotal(p) });
+        });
+
+        // 排序：依分頁順序 → 增加、修改、減少、未變動
+        var sheetOrder = [];
+        var pushSheet = function (s) { if (s && sheetOrder.indexOf(s) < 0) sheetOrder.push(s); };
+        (o.cur.categories || []).forEach(pushSheet);
+        (o.prev.categories || []).forEach(pushSheet);
+        rows.forEach(function (r) { pushSheet(r.sheet); });
+        var typeOrder = { added: 0, modified: 1, removed: 2, same: 3 };
+        var idx = function (r) { return rows.indexOf(r); };
+        var sorted = rows.slice().sort(function (a, b) {
+            return (sheetOrder.indexOf(a.sheet) - sheetOrder.indexOf(b.sheet)) || (typeOrder[a.type] - typeOrder[b.type]) || (idx(a) - idx(b));
+        });
+        var counts = { added: 0, removed: 0, modified: 0, same: 0 };
+        rows.forEach(function (r) { counts[r.type]++; });
+        var visible = o.showUnchanged ? sorted : sorted.filter(function (r) { return r.type !== 'same'; });
+
+        var sheets = sheetOrder.map(function (s) {
+            var pp = 0, cp = 0, pc = 0, cc = 0;
+            P.forEach(function (i) { if (i.sheetName === s) { pp += priceTotal(i); pc += costTotal(i); } });
+            C.forEach(function (i) { if (i.sheetName === s) { cp += priceTotal(i); cc += costTotal(i); } });
+            return { sheet: s, prevPrice: pp, curPrice: cp, delta: cp - pp, prevCost: pc, curCost: cc, costDelta: cc - pc };
+        }).filter(function (s) { return s.prevPrice !== 0 || s.curPrice !== 0 || (internal && (s.prevCost !== 0 || s.curCost !== 0)); });
+
+        return {
+            rows: visible, allRows: sorted, counts: counts, sheets: sheets, sheetOrder: sheetOrder,
+            prevTotals: computeTotals(o.prev.items, o.prev.managementFeeRate, o.prev.designFee, o.prev.includeTax),
+            curTotals: computeTotals(o.cur.items, o.cur.managementFeeRate, o.cur.designFee, o.cur.includeTax),
+            unmatchedPrev: P.filter(function (p) { return !usedPrev[p.id]; })
+        };
+    }
+
+    /* ============================================================
+     * Excel（ExcelJS）產生：正式報價單 / 成本檢討表 / 版本比對 / 廠商成本
+     * ============================================================ */
+    var FONT = 'Microsoft JhengHei';
+    var BC = { argb: 'FFB4B4B8' };
+    var BORDER = { top: { style: 'thin', color: BC }, left: { style: 'thin', color: BC }, bottom: { style: 'thin', color: BC }, right: { style: 'thin', color: BC } };
+    var C_BLUE = 'FF1D4ED8', C_RED = 'FFDC2626', C_AMBER = 'FFB45309', C_GRAY = 'FF71717A', C_DARK = 'FF18181B';
+    var F_HEAD = 'FFE4E4E7', F_GROUP = 'FFF4F4F5', F_SECTION = 'FF27272A', F_TOTAL = 'FFFEF3C7';
+    var F_BLUE = 'FFDBEAFE', F_RED = 'FFFEE2E2', F_AMBER = 'FFFEF3C7', F_HIDE = 'FFF1F5F9';
+    var MONEY = '#,##0', DELTA = '+#,##0;-#,##0;0';
+
+    function put(ws, r, c, v, o) {
+        o = o || {};
+        var cell = ws.getCell(r, c);
+        if (v !== undefined) cell.value = v;
+        cell.font = { name: FONT, size: o.size || 10, bold: !!o.bold, italic: !!o.italic, color: { argb: o.color || C_DARK } };
+        cell.alignment = { horizontal: o.align || 'left', vertical: 'middle', wrapText: o.wrap !== false };
+        if (o.fill) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: o.fill } };
+        if (o.border !== false) cell.border = BORDER;
+        if (o.fmt) cell.numFmt = o.fmt;
+        return cell;
+    }
+    function mergePut(ws, r, c1, c2, v, o) {
+        if (c2 > c1) ws.mergeCells(r, c1, r, c2);
+        for (var c = c1; c <= c2; c++) put(ws, r, c, c === c1 ? v : undefined, o);
+    }
+    function vlen(s) {
+        var n = 0; s = String(s || '');
+        for (var i = 0; i < s.length; i++) n += s.charCodeAt(i) > 255 ? 2 : 1;
+        return n;
+    }
+    function estLines(text, width) {
+        var w = Math.max(width - 1, 4), lines = 0;
+        String(text || '').split('\n').forEach(function (ln) { lines += Math.max(1, Math.ceil(vlen(ln) / w)); });
+        return lines;
+    }
+    function rowHeight(pairs) { // pairs: [[text,width],...]
+        var m = 1;
+        pairs.forEach(function (p) { m = Math.max(m, estLines(p[0], p[1])); });
+        return Math.max(18, m * 14 + 4);
+    }
+    function newSheet(wb, name, widths, landscape, titleRow) {
+        var ws = wb.addWorksheet(sheetName(name), {
+            pageSetup: { paperSize: 9, orientation: landscape ? 'landscape' : 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+                horizontalCentered: true, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.6, header: 0.3, footer: 0.3 } },
+            views: [{ showGridLines: false }]
+        });
+        ws.columns = widths.map(function (w) { return { width: w }; });
+        ws.headerFooter = { oddFooter: '&L&"Microsoft JhengHei,Regular"&8INTOCANAAN DESIGN&C&8第 &P 頁 / 共 &N 頁&R&8&D' };
+        return ws;
+    }
+    function titleBlock(ws, nc, line2, line3) {
+        mergePut(ws, 1, 1, nc, 'INTOCANAAN DESIGN', { size: 16, bold: true, align: 'center', border: false });
+        ws.getRow(1).height = 28;
+        mergePut(ws, 2, 1, nc, line2, { size: 12, bold: true, align: 'center', border: false });
+        ws.getRow(2).height = 22;
+        mergePut(ws, 3, 1, nc, line3, { size: 9, align: 'center', color: C_GRAY, border: false });
+        return 5;
+    }
+    function moneyStr(n) { return 'NT$ ' + Math.round(num(n)).toLocaleString('en-US'); }
+
+    function buildQuoteWorkbook(ExcelJS, d, mode) {
+        var review = mode === 'review';
+        var wb = new ExcelJS.Workbook();
+        wb.creator = 'INTOCANAAN DESIGN'; wb.created = new Date();
+        var info = d.projectInfo || {}, cats = d.categories || [], items = d.items || [];
+        var vis = function (it) { return review || !it.hideInQuote; };
+        var T = computeTotals(items, d.managementFeeRate, d.designFee, d.includeTax);
+        var head2 = (info.projectName || '') + (info.budgetTitle ? ' - ' + info.budgetTitle : '') + (review ? '（內部成本檢討表）' : '');
+        var head3 = '專案編號：' + (info.projectId || '') + '　　日期：' + (info.date || '');
+
+        /* ---- 總表 ---- */
+        var cw = review ? [8, 40, 18, 18, 18, 11] : [8, 52, 24];
+        var ws = newSheet(wb, review ? '成本檢討總表' : '報價總表', cw, false);
+        var nc = cw.length;
+        var r = titleBlock(ws, nc, head2, head3);
+        var heads = review ? ['項次', '工程項目', '成本總計', '報價總計', '預估毛利', '毛利率'] : ['項次', '工程項目', '報價總計'];
+        heads.forEach(function (h, i) { put(ws, r, i + 1, h, { bold: true, align: i === 1 ? 'left' : 'center', fill: F_HEAD }); });
+        ws.getRow(r).height = 22; r++;
+        cats.forEach(function (cat, idx) {
+            var ci = items.filter(function (i) { return i.sheetName === cat && vis(i); });
+            if (!ci.length) return;
+            var cp = 0, cc = 0; ci.forEach(function (i) { cp += priceTotal(i); cc += costTotal(i); });
+            put(ws, r, 1, CN[idx] || String(idx + 1), { align: 'center' });
+            put(ws, r, 2, cat, { bold: true });
+            if (review) {
+                put(ws, r, 3, cc, { align: 'right', fmt: MONEY, color: C_AMBER });
+                put(ws, r, 4, cp, { align: 'right', fmt: MONEY, bold: true });
+                put(ws, r, 5, cp - cc, { align: 'right', fmt: MONEY, color: cp - cc < 0 ? C_RED : 'FF047857' });
+                put(ws, r, 6, cp > 0 ? (cp - cc) / cp : 0, { align: 'center', fmt: '0.0%' });
+            } else {
+                put(ws, r, 3, cp, { align: 'right', fmt: MONEY, bold: true });
+            }
+            ws.getRow(r).height = 20; r++;
+        });
+        r++;
+        var lab = function (text, val, o) {
+            o = o || {};
+            mergePut(ws, r, 1, nc - 1, text, { align: 'right', bold: !!o.bold, fill: o.fill, color: o.color });
+            put(ws, r, nc, val, { align: o.pct ? 'center' : 'right', bold: !!o.bold, fmt: o.pct ? '0.0%' : MONEY, fill: o.fill, color: o.color });
+            ws.getRow(r).height = o.big ? 24 : 19; r++;
+        };
+        if (review) {
+            lab('總成本：', T.totalCost, { color: C_AMBER, bold: true });
+            lab('總毛利：', T.profit, { color: 'FF047857', bold: true });
+            lab('整體毛利率：', T.netTotalPrice > 0 ? T.profit / T.netTotalPrice : 0, { color: 'FF047857', bold: true, pct: true });
+        }
+        lab('未稅工程總計：', T.netTotalPrice);
+        lab('工程監管費 (' + num(d.managementFeeRate) + '%)：', T.managementFee);
+        if (T.designFee > 0) lab('設計費：', T.designFee);
+        if (d.includeTax) lab('營業稅 (5%)：', T.tax);
+        lab('總預算金額' + (d.includeTax ? '（含稅）' : '') + '：', T.grossTotal, { bold: true, fill: F_TOTAL, big: true });
+        if (!review) {
+            r++;
+            mergePut(ws, r, 1, nc, '【備註說明】', { bold: true, fill: F_GROUP });
+            r++;
+            var notes = info.notes || '';
+            mergePut(ws, r, 1, nc, notes, { wrap: true });
+            ws.getCell(r, 1).alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
+            ws.getRow(r).height = Math.max(30, estLines(notes, 80) * 14 + 8);
+        }
+        ws.pageSetup.printArea = 'A1:' + String.fromCharCode(64 + nc) + r;
+
+        /* ---- 明細 ---- */
+        var dw = review ? [6, 34, 16, 22, 9, 8, 12, 14, 9, 7, 12, 14, 9] : [7, 36, 30, 9, 8, 14, 16];
+        var wd = newSheet(wb, review ? '成本檢討明細' : '報價明細', dw, review);
+        var dn = dw.length;
+        r = titleBlock(wd, dn, head2 + '　明細', head3);
+        var dh = review
+            ? ['項次', '項目', '廠商', '備註', '成本數量', '成本單位', '單位成本', '成本總計', '報價數量', '單位', '單價', '複價', '毛利率']
+            : ['項次', '項目', '備註', '數量', '單位', '單價', '複價'];
+        dh.forEach(function (h, i) { put(wd, r, i + 1, h, { bold: true, align: 'center', fill: F_HEAD }); });
+        wd.getRow(r).height = 22;
+        wd.pageSetup.printTitlesRow = r + ':' + r;
+        wd.views = [{ showGridLines: false, state: 'frozen', ySplit: r }];
+        r++;
+        cats.forEach(function (cat, cidx) {
+            var ci = items.filter(function (i) { return i.sheetName === cat && vis(i); });
+            if (!ci.length) return;
+            mergePut(wd, r, 1, dn, (CN[cidx] || (cidx + 1)) + '、' + cat, { bold: true, color: 'FFFFFFFF', fill: F_SECTION, size: 11 });
+            wd.getRow(r).height = 21; r++;
+            var gm = new Map();
+            ci.forEach(function (i) { var g = i.category || '未分類'; if (!gm.has(g)) gm.set(g, []); gm.get(g).push(i); });
+            var gi = 0, sp = 0, sc = 0;
+            gm.forEach(function (list, gname) {
+                put(wd, r, 1, String.fromCharCode(65 + gi), { bold: true, align: 'center', fill: F_GROUP });
+                mergePut(wd, r, 2, dn, gname, { bold: true, fill: F_GROUP });
+                r++; gi++;
+                list.forEach(function (it, k) {
+                    var hid = !!it.hideInQuote;
+                    var base = hid ? { fill: F_HIDE, color: C_GRAY } : {};
+                    var nm = it.name + (hid ? '〔不列入報價〕' : '');
+                    var pt = priceTotal(it), ct = costTotal(it), mg = marginPct(it);
+                    sp += pt; sc += ct;
+                    put(wd, r, 1, k + 1, Object.assign({ align: 'center' }, base));
+                    put(wd, r, 2, nm, Object.assign({ bold: true }, base));
+                    if (review) {
+                        put(wd, r, 3, it.provider || '', base);
+                        put(wd, r, 4, [it.note, it.internalNote].filter(Boolean).join('\n'), base);
+                        put(wd, r, 5, costQtyOf(it), Object.assign({ align: 'right' }, base));
+                        put(wd, r, 6, costUnitOf(it), Object.assign({ align: 'center' }, base));
+                        put(wd, r, 7, num(it.unitCost), Object.assign({ align: 'right', fmt: MONEY }, base));
+                        put(wd, r, 8, ct, Object.assign({ align: 'right', fmt: MONEY }, base, hid ? {} : { color: C_AMBER }));
+                        put(wd, r, 9, num(it.quantity), Object.assign({ align: 'right' }, base));
+                        put(wd, r, 10, it.unit || '', Object.assign({ align: 'center' }, base));
+                        put(wd, r, 11, hid ? '—' : num(it.unitPrice), Object.assign({ align: 'right', fmt: MONEY }, base));
+                        put(wd, r, 12, hid ? '—' : pt, Object.assign({ align: 'right', fmt: MONEY, bold: !hid }, base));
+                        put(wd, r, 13, mg === null ? '' : mg / 100, Object.assign({ align: 'center', fmt: '0.0%' }, base, (mg !== null && mg < 15) ? { color: C_RED } : {}));
+                        wd.getRow(r).height = rowHeight([[nm, dw[1]], [it.provider, dw[2]], [[it.note, it.internalNote].filter(Boolean).join('\n'), dw[3]]]);
+                    } else {
+                        put(wd, r, 3, it.note || '', { color: C_GRAY });
+                        put(wd, r, 4, num(it.quantity), { align: 'right' });
+                        put(wd, r, 5, it.unit || '', { align: 'center' });
+                        put(wd, r, 6, num(it.unitPrice), { align: 'right', fmt: MONEY });
+                        put(wd, r, 7, pt, { align: 'right', fmt: MONEY, bold: true });
+                        wd.getRow(r).height = rowHeight([[nm, dw[1]], [it.note, dw[2]]]);
+                    }
+                    r++;
+                });
+            });
+            if (review) {
+                mergePut(wd, r, 1, 7, '本項工程小計：', { bold: true, align: 'right', fill: F_GROUP });
+                put(wd, r, 8, sc, { bold: true, align: 'right', fmt: MONEY, fill: F_GROUP, color: C_AMBER });
+                mergePut(wd, r, 9, 11, '', { fill: F_GROUP });
+                put(wd, r, 12, sp, { bold: true, align: 'right', fmt: MONEY, fill: F_GROUP });
+                put(wd, r, 13, sp > 0 ? (sp - sc) / sp : 0, { bold: true, align: 'center', fmt: '0.0%', fill: F_GROUP });
+            } else {
+                mergePut(wd, r, 1, 6, '本項工程小計：', { bold: true, align: 'right', fill: F_GROUP });
+                put(wd, r, 7, sp, { bold: true, align: 'right', fmt: MONEY, fill: F_GROUP });
+            }
+            wd.getRow(r).height = 20; r++;
+        });
+        return wb;
+    }
+
+    function deltaColor(v) { return v > 0 ? C_BLUE : (v < 0 ? C_RED : C_DARK); }
+    var TYPE_LABEL = { added: '新增', removed: '刪減', modified: '修改', same: '未變動' };
+    var TYPE_COLOR = { added: C_BLUE, removed: C_RED, modified: C_AMBER, same: C_GRAY };
+    var TYPE_FILL = { added: F_BLUE, removed: F_RED, modified: F_AMBER, same: null };
+    function fmtChange(c) {
+        var f = function (v) { return (v === undefined || v === null || v === '') ? '（空）' : String(v); };
+        return c.label + '：' + f(c.from) + ' → ' + f(c.to);
+    }
+
+    // d: { diff, prevInfo, curInfo, internal, prevName, curName }
+    function buildCompareWorkbook(ExcelJS, d) {
+        var wb = new ExcelJS.Workbook();
+        wb.creator = 'INTOCANAAN DESIGN'; wb.created = new Date();
+        var diff = d.diff, internal = !!d.internal;
+        var cw = internal ? [30, 18, 18, 18, 18, 18, 18] : [34, 22, 22, 22];
+        var ws = newSheet(wb, '版本比對摘要', cw, false);
+        var nc = cw.length;
+        var r = titleBlock(ws, nc, (d.curInfo.projectName || '') + ' 報價單版本比對' + (internal ? '（內部）' : ''),
+            '前版：' + (d.prevInfo.projectName || '') + ' ' + (d.prevInfo.date || '') + '　→　新版：' + (d.curInfo.projectName || '') + ' ' + (d.curInfo.date || ''));
+        mergePut(ws, r, 1, nc, '顏色說明：藍色＝新增／增加　紅色＝刪減／減少　橘色＝修改', { size: 9, color: C_GRAY, border: false });
+        r += 2;
+        ['項目', '前版', '新版', '差額'].forEach(function (h, i) { put(ws, r, i + 1, h, { bold: true, align: 'center', fill: F_HEAD }); });
+        ws.getRow(r).height = 22; r++;
+        var P = diff.prevTotals, C = diff.curTotals;
+        [['未稅工程總計', P.netTotalPrice, C.netTotalPrice], ['工程監管費', P.managementFee, C.managementFee],
+            ['設計費', P.designFee, C.designFee], ['營業稅', P.tax, C.tax], ['總預算金額', P.grossTotal, C.grossTotal]].forEach(function (x, i) {
+            var big = i === 4, dl = x[2] - x[1];
+            put(ws, r, 1, x[0], { bold: big, fill: big ? F_TOTAL : undefined });
+            put(ws, r, 2, x[1], { align: 'right', fmt: MONEY, bold: big, fill: big ? F_TOTAL : undefined });
+            put(ws, r, 3, x[2], { align: 'right', fmt: MONEY, bold: big, fill: big ? F_TOTAL : undefined });
+            put(ws, r, 4, dl, { align: 'right', fmt: DELTA, bold: true, color: deltaColor(dl), fill: big ? F_TOTAL : undefined });
+            r++;
+        });
+        r++;
+        mergePut(ws, r, 1, nc, '項目異動統計：新增 ' + diff.counts.added + ' 項　刪減 ' + diff.counts.removed + ' 項　修改 ' + diff.counts.modified + ' 項', { bold: true, fill: F_GROUP });
+        r += 2;
+        var sh = internal ? ['工程分頁', '前版報價', '新版報價', '報價差額', '前版成本', '新版成本', '成本差額'] : ['工程分頁', '前版報價', '新版報價', '報價差額'];
+        sh.forEach(function (h, i) { put(ws, r, i + 1, h, { bold: true, align: 'center', fill: F_HEAD }); });
+        ws.getRow(r).height = 22; r++;
+        diff.sheets.forEach(function (s) {
+            put(ws, r, 1, s.sheet, { bold: true });
+            put(ws, r, 2, s.prevPrice, { align: 'right', fmt: MONEY });
+            put(ws, r, 3, s.curPrice, { align: 'right', fmt: MONEY });
+            put(ws, r, 4, s.delta, { align: 'right', fmt: DELTA, bold: true, color: deltaColor(s.delta) });
+            if (internal) {
+                put(ws, r, 5, s.prevCost, { align: 'right', fmt: MONEY });
+                put(ws, r, 6, s.curCost, { align: 'right', fmt: MONEY });
+                put(ws, r, 7, s.costDelta, { align: 'right', fmt: DELTA, bold: true, color: deltaColor(-s.costDelta) });
+            }
+            ws.getRow(r).height = 19; r++;
+        });
+
+        /* 明細 */
+        var dw = internal ? [8, 20, 34, 10, 9, 13, 14, 10, 9, 13, 14, 14, 12, 40] : [8, 20, 34, 10, 9, 13, 14, 10, 9, 13, 14, 14, 40];
+        var wd = newSheet(wb, '增減明細', dw, true);
+        var dn = dw.length;
+        r = titleBlock(wd, dn, (d.curInfo.projectName || '') + ' 增減明細', '藍色＝新增／增加　紅色＝刪減／減少　橘色＝修改');
+        var dh = ['異動', '工程分頁', '項目', '前版數量', '前版單位', '前版單價', '前版複價', '新版數量', '新版單位', '新版單價', '新版複價', '報價差額'];
+        if (internal) dh.push('成本差額');
+        dh.push('變更說明');
+        dh.forEach(function (h, i) { put(wd, r, i + 1, h, { bold: true, align: 'center', fill: F_HEAD }); });
+        wd.getRow(r).height = 22;
+        wd.pageSetup.printTitlesRow = r + ':' + r;
+        wd.views = [{ showGridLines: false, state: 'frozen', ySplit: r }];
+        r++;
+        diff.rows.forEach(function (row) {
+            var tc = TYPE_COLOR[row.type], tf = TYPE_FILL[row.type];
+            var P0 = row.prev, C0 = row.cur;
+            var nm = (C0 || P0).name;
+            var base = { color: row.type === 'same' ? C_GRAY : tc, fill: tf || undefined };
+            var desc = row.type === 'modified' ? row.changes.map(fmtChange).join('\n') : (row.type === 'added' ? '新增項目' : (row.type === 'removed' ? '刪除項目' : ''));
+            var c = 1;
+            put(wd, r, c++, TYPE_LABEL[row.type], Object.assign({ bold: true, align: 'center' }, base));
+            put(wd, r, c++, row.sheet, base);
+            put(wd, r, c++, nm, Object.assign({ bold: true }, base));
+            put(wd, r, c++, P0 ? num(P0.quantity) : '', Object.assign({ align: 'right' }, base));
+            put(wd, r, c++, P0 ? (P0.unit || '') : '', Object.assign({ align: 'center' }, base));
+            put(wd, r, c++, P0 ? num(P0.unitPrice) : '', Object.assign({ align: 'right', fmt: MONEY }, base));
+            put(wd, r, c++, P0 ? row.prevPrice : '', Object.assign({ align: 'right', fmt: MONEY }, base));
+            put(wd, r, c++, C0 ? num(C0.quantity) : '', Object.assign({ align: 'right' }, base));
+            put(wd, r, c++, C0 ? (C0.unit || '') : '', Object.assign({ align: 'center' }, base));
+            put(wd, r, c++, C0 ? num(C0.unitPrice) : '', Object.assign({ align: 'right', fmt: MONEY }, base));
+            put(wd, r, c++, C0 ? row.curPrice : '', Object.assign({ align: 'right', fmt: MONEY }, base));
+            put(wd, r, c++, row.delta, Object.assign({ align: 'right', fmt: DELTA, bold: true }, base, { color: row.type === 'same' ? C_GRAY : deltaColor(row.delta) }));
+            if (internal) put(wd, r, c++, row.costDelta, Object.assign({ align: 'right', fmt: DELTA }, base));
+            put(wd, r, c++, desc, base);
+            wd.getRow(r).height = rowHeight([[nm, dw[2]], [desc, dw[dn - 1]]]);
+            r++;
+        });
+        if (!diff.rows.length) mergePut(wd, r, 1, dn, '兩版本之間沒有任何差異', { align: 'center', color: C_GRAY });
+        return wb;
+    }
+
+    function buildVendorWorkbook(ExcelJS, d) {
+        var wb = new ExcelJS.Workbook();
+        wb.creator = 'INTOCANAAN DESIGN'; wb.created = new Date();
+        var info = d.projectInfo || {};
+        var list = groupByVendor(d.items, d.categories);
+        var totCost = 0, totPrice = 0, totCount = 0;
+        list.forEach(function (v) { totCost += v.cost; totPrice += v.price; totCount += v.count; });
+        var head3 = '專案編號：' + (info.projectId || '') + '　　日期：' + (info.date || '');
+        var title = (info.projectName || '') + ' 廠商分類成本報價';
+
+        var w1 = [34, 10, 18, 18, 18, 11, 11];
+        var ws = newSheet(wb, '廠商總覽', w1, false);
+        var r = titleBlock(ws, w1.length, title, head3);
+        ['廠商', '工項數', '成本總計', '報價總計', '毛利', '毛利率', '成本占比'].forEach(function (h, i) { put(ws, r, i + 1, h, { bold: true, align: 'center', fill: F_HEAD }); });
+        ws.getRow(r).height = 22; r++;
+        list.forEach(function (v) {
+            put(ws, r, 1, v.vendor, { bold: true });
+            put(ws, r, 2, v.count, { align: 'center' });
+            put(ws, r, 3, v.cost, { align: 'right', fmt: MONEY, color: C_AMBER });
+            put(ws, r, 4, v.price, { align: 'right', fmt: MONEY });
+            put(ws, r, 5, v.price - v.cost, { align: 'right', fmt: MONEY });
+            put(ws, r, 6, v.price > 0 ? (v.price - v.cost) / v.price : 0, { align: 'center', fmt: '0.0%' });
+            put(ws, r, 7, totCost > 0 ? v.cost / totCost : 0, { align: 'center', fmt: '0.0%' });
+            ws.getRow(r).height = 19; r++;
+        });
+        put(ws, r, 1, '合計', { bold: true, fill: F_TOTAL });
+        put(ws, r, 2, totCount, { bold: true, align: 'center', fill: F_TOTAL });
+        put(ws, r, 3, totCost, { bold: true, align: 'right', fmt: MONEY, fill: F_TOTAL });
+        put(ws, r, 4, totPrice, { bold: true, align: 'right', fmt: MONEY, fill: F_TOTAL });
+        put(ws, r, 5, totPrice - totCost, { bold: true, align: 'right', fmt: MONEY, fill: F_TOTAL });
+        put(ws, r, 6, totPrice > 0 ? (totPrice - totCost) / totPrice : 0, { bold: true, align: 'center', fmt: '0.0%', fill: F_TOTAL });
+        put(ws, r, 7, totCost > 0 ? 1 : 0, { bold: true, align: 'center', fmt: '0.0%', fill: F_TOTAL });
+
+        var w2 = [30, 26, 9, 16, 16, 11];
+        var w2s = newSheet(wb, '廠商×分類', w2, false);
+        r = titleBlock(w2s, w2.length, title + '（依工程分類）', head3);
+        ['廠商', '工程分頁', '工項數', '成本總計', '報價總計', '毛利率'].forEach(function (h, i) { put(w2s, r, i + 1, h, { bold: true, align: 'center', fill: F_HEAD }); });
+        w2s.pageSetup.printTitlesRow = r + ':' + r;
+        r++;
+        list.forEach(function (v) {
+            v.cats.forEach(function (c, k) {
+                put(w2s, r, 1, k === 0 ? v.vendor : '', { bold: true });
+                put(w2s, r, 2, c.sheet);
+                put(w2s, r, 3, c.count, { align: 'center' });
+                put(w2s, r, 4, c.cost, { align: 'right', fmt: MONEY, color: C_AMBER });
+                put(w2s, r, 5, c.price, { align: 'right', fmt: MONEY });
+                put(w2s, r, 6, c.price > 0 ? (c.price - c.cost) / c.price : 0, { align: 'center', fmt: '0.0%' });
+                r++;
+            });
+            put(w2s, r, 1, v.vendor + ' 小計', { bold: true, fill: F_GROUP, align: 'right' });
+            put(w2s, r, 2, '', { fill: F_GROUP });
+            put(w2s, r, 3, v.count, { bold: true, align: 'center', fill: F_GROUP });
+            put(w2s, r, 4, v.cost, { bold: true, align: 'right', fmt: MONEY, fill: F_GROUP, color: C_AMBER });
+            put(w2s, r, 5, v.price, { bold: true, align: 'right', fmt: MONEY, fill: F_GROUP });
+            put(w2s, r, 6, v.price > 0 ? (v.price - v.cost) / v.price : 0, { bold: true, align: 'center', fmt: '0.0%', fill: F_GROUP });
+            r++;
+        });
+
+        var w3 = [26, 22, 34, 9, 8, 12, 14, 9, 7, 12, 14];
+        var w3s = newSheet(wb, '廠商工項明細', w3, true);
+        r = titleBlock(w3s, w3.length, title + '（工項明細）', head3);
+        ['廠商', '工程分頁', '項目', '成本數量', '成本單位', '單位成本', '成本總計', '報價數量', '單位', '單價', '複價'].forEach(function (h, i) { put(w3s, r, i + 1, h, { bold: true, align: 'center', fill: F_HEAD }); });
+        w3s.pageSetup.printTitlesRow = r + ':' + r;
+        r++;
+        list.forEach(function (v) {
+            v.cats.forEach(function (c) {
+                c.items.forEach(function (it) {
+                    var hid = !!it.hideInQuote, base = hid ? { fill: F_HIDE, color: C_GRAY } : {};
+                    var nm = it.name + (hid ? '〔不列入報價〕' : '');
+                    put(w3s, r, 1, v.vendor, base);
+                    put(w3s, r, 2, c.sheet, base);
+                    put(w3s, r, 3, nm, Object.assign({ bold: true }, base));
+                    put(w3s, r, 4, costQtyOf(it), Object.assign({ align: 'right' }, base));
+                    put(w3s, r, 5, costUnitOf(it), Object.assign({ align: 'center' }, base));
+                    put(w3s, r, 6, num(it.unitCost), Object.assign({ align: 'right', fmt: MONEY }, base));
+                    put(w3s, r, 7, costTotal(it), Object.assign({ align: 'right', fmt: MONEY }, base));
+                    put(w3s, r, 8, num(it.quantity), Object.assign({ align: 'right' }, base));
+                    put(w3s, r, 9, it.unit || '', Object.assign({ align: 'center' }, base));
+                    put(w3s, r, 10, hid ? '—' : num(it.unitPrice), Object.assign({ align: 'right', fmt: MONEY }, base));
+                    put(w3s, r, 11, hid ? '—' : priceTotal(it), Object.assign({ align: 'right', fmt: MONEY }, base));
+                    w3s.getRow(r).height = rowHeight([[nm, w3[2]], [v.vendor, w3[0]]]);
+                    r++;
+                });
+            });
+        });
+        return wb;
+    }
+
+    root.QuoteLib = {
+        LIMITS: LIMITS, CN: CN, STEPS: STEPS, NO_VENDOR: NO_VENDOR,
+        num: num, str: str, genId: genId, safeFileName: safeFileName,
+        costQtyOf: costQtyOf, costUnitOf: costUnitOf, costTotal: costTotal, priceTotal: priceTotal,
+        marginPct: marginPct, calcAutoUnitPrice: calcAutoUnitPrice, computeTotals: computeTotals,
+        sanitizeItem: sanitizeItem, sanitizeProject: sanitizeProject,
+        vendorName: vendorName, groupByVendor: groupByVendor, buildDiff: buildDiff,
+        buildQuoteWorkbook: buildQuoteWorkbook, buildCompareWorkbook: buildCompareWorkbook, buildVendorWorkbook: buildVendorWorkbook,
+        TYPE_LABEL: TYPE_LABEL
+    };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+    </script>
 
     <!-- 載入 Google Identity Services SDK -->
     <script id="google-gsi-client" src="https://accounts.google.com/gsi/client" async defer></script>
@@ -39,6 +759,12 @@
             input, textarea { border: none !important; background: transparent !important; padding: 0 !important; resize: none; overflow: hidden; pointer-events: none;}
         }
         .print-only { display: none; }
+        @page { size: A4; margin: 10mm; }
+        @media print {
+            .cmp-print, .cmp-print * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            .cmp-print table { min-width: 0 !important; }
+            .cmp-print select, .cmp-print button { display: none !important; }
+        }
         
         .scrollbar-hide::-webkit-scrollbar { display: none; }
         .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
@@ -54,6 +780,7 @@
 
     <script type="text/babel">
         const { useState, useEffect, useMemo, useRef } = React;
+        const QL = window.QuoteLib; // V4.12 核心函式庫
 
         // --- 🔴 設定您的 Google API Client ID ---
         const CLIENT_ID = '481052743814-3u3vutlbv3mdhacu1gof1tc48to5s9r8.apps.googleusercontent.com';
@@ -89,7 +816,7 @@
         const IconInsertBelow = () => <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 4v8"/><path d="m16 8-4 4-4-4"/><line x1="4" x2="20" y1="20" y2="20"/></svg>;
         const IconSliders = () => <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>;
 
-        const generateId = () => Math.floor(Math.random() * 10000000).toString();
+        const generateId = () => QL.genId(); // V4.12：避免隨機數碰撞造成重複 ID
 
         const CHINESE_NUMS = [
             "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", 
@@ -123,6 +850,320 @@
                 />
             );
         };
+
+        // ===== V4.12 新增：圖示 =====
+        const IconEye = () => <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>;
+        const IconEyeOff = () => <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>;
+        const IconDownload = () => <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>;
+
+        // ===== V4.12 新增：共用格式化 =====
+        const fmtMoney = (n) => new Intl.NumberFormat('zh-TW', { style: 'currency', currency: 'TWD', minimumFractionDigits: 0 }).format(n || 0);
+        const fmtDelta = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + fmtMoney(Math.abs(n || 0));
+        const deltaColor = (n) => (n > 0 ? '#1d4ed8' : n < 0 ? '#dc2626' : '#52525b');
+        const pctText = (p, c) => (p > 0 ? (((p - c) / p) * 100).toFixed(1) + '%' : '—');
+        const TYPE_STYLE = {
+            added:    { label: '新增', color: '#1d4ed8', bg: '#dbeafe' },
+            removed:  { label: '刪減', color: '#dc2626', bg: '#fee2e2' },
+            modified: { label: '修改', color: '#b45309', bg: '#fef3c7' },
+            same:     { label: '未變動', color: '#71717a', bg: 'transparent' }
+        };
+        const showVal = (key, v) => {
+            if (v === undefined || v === null || v === '') return '（空）';
+            if (key === 'unitPrice' || key === 'unitCost') return fmtMoney(v);
+            return String(v);
+        };
+        const readJsonFile = (file) => new Promise((resolve, reject) => {
+            if (!file) return reject(new Error('未選擇檔案'));
+            if (file.size > QL.LIMITS.MAX_FILE_BYTES) return reject(new Error('檔案過大（上限 10 MB）'));
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                try { resolve(JSON.parse(String(ev.target.result).replace(/^\uFEFF/, ''))); }
+                catch (e) { reject(new Error('JSON 檔案格式錯誤或編碼非 UTF-8！')); }
+            };
+            reader.onerror = () => reject(new Error('讀取檔案失敗'));
+            reader.readAsText(file, 'UTF-8');
+        });
+
+        // ===== V4.12 新增：版本比對表格（網頁與列印共用）=====
+        function CompareTable({ diff, internal, editable, manualPairs, onPair, onUnpair }) {
+            const cols = 6 + (internal ? 1 : 0);
+            const out = [];
+            let lastSheet = null;
+            diff.rows.forEach((row, i) => {
+                if (row.sheet !== lastSheet) {
+                    lastSheet = row.sheet;
+                    const sh = diff.sheets.find(s => s.sheet === row.sheet);
+                    out.push(
+                        <tr key={'h-' + i} className="bg-zinc-100">
+                            <td colSpan={cols - 1} className="px-3 py-1.5 font-bold text-zinc-800 text-xs">{row.sheet}</td>
+                            <td className="px-3 py-1.5 text-right font-bold text-xs" style={{ color: deltaColor(sh ? sh.delta : 0) }}>{sh ? fmtDelta(sh.delta) : ''}</td>
+                        </tr>
+                    );
+                }
+                const st = TYPE_STYLE[row.type];
+                const it = row.cur || row.prev;
+                const side = (x, total) => x
+                    ? (<div><div>{x.quantity} {x.unit} × {fmtMoney(x.unitPrice)}</div><div className="font-bold">{fmtMoney(total)}</div></div>)
+                    : <span>—</span>;
+                out.push(
+                    <tr key={'r-' + i} style={{ color: st.color, backgroundColor: st.bg }} className="align-top border-b border-zinc-200">
+                        <td className="px-3 py-1.5 font-bold text-center whitespace-nowrap">{st.label}</td>
+                        <td className="px-3 py-1.5">
+                            <div className="font-medium whitespace-pre-wrap">{it.name || '（未命名）'}{it.hideInQuote && <span className="ml-1 text-[10px] font-normal">〔不列入報價〕</span>}</div>
+                            {it.category && <div className="text-[10px] opacity-70">{it.category}</div>}
+                        </td>
+                        <td className="px-3 py-1.5 text-right whitespace-nowrap">{side(row.prev, row.prevPrice)}</td>
+                        <td className="px-3 py-1.5 text-right whitespace-nowrap">{side(row.cur, row.curPrice)}</td>
+                        <td className="px-3 py-1.5 text-right font-bold whitespace-nowrap" style={{ color: row.type === 'same' ? '#71717a' : deltaColor(row.delta) }}>{fmtDelta(row.delta)}</td>
+                        {internal && <td className="px-3 py-1.5 text-right whitespace-nowrap">{fmtDelta(row.costDelta)}</td>}
+                        <td className="px-3 py-1.5 text-[11px]">
+                            {row.type === 'modified' && row.changes.map(c => (<div key={c.key}>{c.label}：{showVal(c.key, c.from)} → {showVal(c.key, c.to)}</div>))}
+                            {row.type === 'added' && <div>新增項目</div>}
+                            {row.type === 'removed' && <div>刪除項目</div>}
+                            {editable && row.type === 'added' && diff.unmatchedPrev.length > 0 && (
+                                <select value="" onChange={e => onPair(row.cur.id, e.target.value)} className="mt-1 max-w-[220px] border border-zinc-300 rounded px-1 py-0.5 text-[11px] text-zinc-700 bg-white no-print" title="若此項目其實是前版某項目改名／改分頁，可在此手動配對">
+                                    <option value="">↔ 手動配對前版項目…</option>
+                                    {diff.unmatchedPrev.map(p => <option key={p.id} value={p.id}>{p.sheetName}｜{p.name || '（未命名）'}</option>)}
+                                </select>
+                            )}
+                            {editable && row.manual && (
+                                <button onClick={() => onUnpair(row.cur.id)} className="mt-1 text-[11px] underline text-zinc-500 hover:text-zinc-900 no-print">解除手動配對</button>
+                            )}
+                        </td>
+                    </tr>
+                );
+            });
+            if (!diff.rows.length) {
+                out.push(<tr key="empty"><td colSpan={cols} className="px-3 py-6 text-center text-zinc-400">兩版本之間沒有任何差異</td></tr>);
+            }
+            return (
+                <table className="w-full text-xs text-left min-w-[760px]">
+                    <thead className="bg-zinc-50 text-zinc-500 font-bold border-b border-zinc-200">
+                        <tr>
+                            <th className="px-3 py-2 w-16 text-center">異動</th>
+                            <th className="px-3 py-2">項目</th>
+                            <th className="px-3 py-2 text-right">前版</th>
+                            <th className="px-3 py-2 text-right">新版</th>
+                            <th className="px-3 py-2 text-right">報價差額</th>
+                            {internal && <th className="px-3 py-2 text-right">成本差額</th>}
+                            <th className="px-3 py-2">變更說明</th>
+                        </tr>
+                    </thead>
+                    <tbody>{out}</tbody>
+                </table>
+            );
+        }
+
+        // ===== V4.12 新增：版本比對頁面 =====
+        function CompareView({ prevData, diff, internal, showSame, onInternal, onShowSame, onPick, onClear, onPdf, onExcel, busy, manualPairs, onPair, onUnpair, inputRef, onFile }) {
+            return (
+                <div className="no-print space-y-5">
+                    <div className="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-2xs">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                                <h2 className="text-base font-bold text-zinc-900">🔀 報價單版本比對</h2>
+                                <p className="text-xs text-zinc-500 mt-1">匯入「前一版」的 JSON 備份檔，與目前畫面上的報價單比對增減項目。<span className="font-bold" style={{ color: '#1d4ed8' }}>藍色＝新增／增加</span>、<span className="font-bold" style={{ color: '#dc2626' }}>紅色＝刪減／減少</span>、<span className="font-bold" style={{ color: '#b45309' }}>橘色＝修改</span>。</p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <input type="file" ref={inputRef} onChange={onFile} className="hidden" accept=".json,application/json" />
+                                <button onClick={onPick} className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-900 text-white rounded-lg text-xs font-bold hover:bg-black transition"><IconFolderOpen /> 匯入前一版 JSON</button>
+                                {prevData && <button onClick={onClear} className="px-3 py-1.5 bg-zinc-100 text-zinc-700 rounded-lg text-xs font-bold hover:bg-zinc-200 transition">清除比對</button>}
+                            </div>
+                        </div>
+                        {prevData && (
+                            <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs border-t border-zinc-100 pt-3">
+                                <span className="text-zinc-500">前版檔案：<b className="text-zinc-800 break-all">{prevData.fileName}</b>{prevData.info.projectName ? '（' + prevData.info.projectName + (prevData.info.date ? ' ' + prevData.info.date : '') + '）' : ''}</span>
+                                <label className="flex items-center gap-1.5 cursor-pointer font-bold text-zinc-700"><input type="checkbox" checked={showSame} onChange={e => onShowSame(e.target.checked)} className="w-3.5 h-3.5" /> 顯示未變動項目</label>
+                                <label className="flex items-center gap-1.5 cursor-pointer font-bold text-rose-800" title="勾選後會顯示成本差額與隱藏項目；對外 PDF 請不要勾選"><input type="checkbox" checked={internal} onChange={e => onInternal(e.target.checked)} className="w-3.5 h-3.5" /> 內部檢視（含成本與隱藏項目）</label>
+                                <div className="flex gap-2 ml-auto">
+                                    <button onClick={onPdf} disabled={!diff || busy} className="px-3 py-1.5 bg-rose-900/90 text-white rounded-lg text-xs font-bold hover:bg-rose-900 disabled:opacity-50 transition">匯出比對 PDF</button>
+                                    <button onClick={onExcel} disabled={!diff || busy} className="px-3 py-1.5 bg-emerald-800 text-white rounded-lg text-xs font-bold hover:bg-emerald-900 disabled:opacity-50 transition">匯出比對 Excel</button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {!prevData && (
+                        <div className="bg-white rounded-2xl border border-dashed border-zinc-300 p-10 text-center text-xs text-zinc-400">
+                            尚未匯入前一版檔案。請先於前一版專案按下「下載本機備份 (JSON)」，再於此匯入。
+                        </div>
+                    )}
+
+                    {prevData && diff && (
+                        <>
+                            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                                <div className="bg-white rounded-xl border border-zinc-200 p-3"><div className="text-[10px] font-bold text-zinc-400">前版總額</div><div className="text-sm md:text-base font-black text-zinc-800">{fmtMoney(diff.prevTotals.grossTotal)}</div></div>
+                                <div className="bg-white rounded-xl border border-zinc-200 p-3"><div className="text-[10px] font-bold text-zinc-400">新版總額</div><div className="text-sm md:text-base font-black text-zinc-900">{fmtMoney(diff.curTotals.grossTotal)}</div></div>
+                                <div className="bg-white rounded-xl border border-zinc-200 p-3"><div className="text-[10px] font-bold text-zinc-400">差額</div><div className="text-sm md:text-base font-black" style={{ color: deltaColor(diff.curTotals.grossTotal - diff.prevTotals.grossTotal) }}>{fmtDelta(diff.curTotals.grossTotal - diff.prevTotals.grossTotal)}</div></div>
+                                <div className="bg-white rounded-xl border border-zinc-200 p-3 col-span-2 lg:col-span-2 flex flex-wrap gap-x-4 gap-y-1 items-center text-xs font-bold">
+                                    <span style={{ color: '#1d4ed8' }}>新增 {diff.counts.added}</span>
+                                    <span style={{ color: '#dc2626' }}>刪減 {diff.counts.removed}</span>
+                                    <span style={{ color: '#b45309' }}>修改 {diff.counts.modified}</span>
+                                    <span className="text-zinc-400">未變動 {diff.counts.same}</span>
+                                </div>
+                            </div>
+
+                            <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-2xs overflow-hidden">
+                                <div className="px-4 py-2.5 border-b border-zinc-100 text-xs font-bold text-zinc-700">各工程分頁報價變動</div>
+                                <div className="overflow-x-auto">
+                                    <table className="w-full text-xs text-left min-w-[480px]">
+                                        <thead className="bg-zinc-50 text-zinc-500 font-bold"><tr><th className="px-3 py-2">工程分頁</th><th className="px-3 py-2 text-right">前版</th><th className="px-3 py-2 text-right">新版</th><th className="px-3 py-2 text-right">差額</th></tr></thead>
+                                        <tbody>
+                                            {diff.sheets.map(s => (
+                                                <tr key={s.sheet} className="border-t border-zinc-100">
+                                                    <td className="px-3 py-1.5 font-medium">{s.sheet}</td>
+                                                    <td className="px-3 py-1.5 text-right">{fmtMoney(s.prevPrice)}</td>
+                                                    <td className="px-3 py-1.5 text-right">{fmtMoney(s.curPrice)}</td>
+                                                    <td className="px-3 py-1.5 text-right font-bold" style={{ color: deltaColor(s.delta) }}>{fmtDelta(s.delta)}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-2xs overflow-hidden">
+                                <div className="px-4 py-2.5 border-b border-zinc-100 text-xs font-bold text-zinc-700">增減明細</div>
+                                <div className="overflow-x-auto">
+                                    <CompareTable diff={diff} internal={internal} editable={true} manualPairs={manualPairs} onPair={onPair} onUnpair={onUnpair} />
+                                </div>
+                            </div>
+                        </>
+                    )}
+                </div>
+            );
+        }
+
+        // ===== V4.12 新增：廠商分類總成本報價頁面 =====
+        function VendorView({ items, categories, onExcel, busy }) {
+            const [mode, setMode] = useState('vendor');
+            const [query, setQuery] = useState('');
+            const [open, setOpen] = useState({});
+            const [showItems, setShowItems] = useState(false);
+
+            const list = useMemo(() => QL.groupByVendor(items, categories), [items, categories]);
+            const q = query.trim().toLowerCase();
+            const filtered = useMemo(() => (q ? list.filter(v => v.vendor.toLowerCase().includes(q)) : list), [list, q]);
+            const tot = useMemo(() => list.reduce((a, v) => ({ cost: a.cost + v.cost, price: a.price + v.price, count: a.count + v.count }), { cost: 0, price: 0, count: 0 }), [list]);
+            const bySheet = useMemo(() => {
+                const m = new Map();
+                categories.forEach(c => m.set(c, []));
+                list.forEach(v => v.cats.forEach(c => {
+                    if (!m.has(c.sheet)) m.set(c.sheet, []);
+                    m.get(c.sheet).push({ vendor: v.vendor, count: c.count, cost: c.cost, price: c.price });
+                }));
+                return Array.from(m.entries()).map(([sheet, arr]) => {
+                    const rows = arr.filter(r => !q || r.vendor.toLowerCase().includes(q)).sort((a, b) => b.cost - a.cost);
+                    return { sheet, rows, cost: rows.reduce((s, r) => s + r.cost, 0), price: rows.reduce((s, r) => s + r.price, 0) };
+                }).filter(s => s.rows.length > 0);
+            }, [list, categories, q]);
+
+            return (
+                <div className="no-print space-y-5">
+                    <div className="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-2xs">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                                <h2 className="text-base font-bold text-zinc-900">🏭 廠商分類總成本報價</h2>
+                                <p className="text-xs text-zinc-500 mt-1">依各工項的「廠商」欄位彙整本報價單的成本與報價。隱藏於報價單的工項只計入成本。</p>
+                            </div>
+                            <button onClick={onExcel} disabled={busy || list.length === 0} className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-800 text-white rounded-lg text-xs font-bold hover:bg-emerald-900 disabled:opacity-50 transition"><IconFileSpreadsheet /> 匯出廠商成本 Excel</button>
+                        </div>
+                        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-zinc-100 pt-3">
+                            <div className="flex rounded-lg border border-zinc-200 overflow-hidden text-xs font-bold">
+                                <button onClick={() => setMode('vendor')} className={`px-3 py-1.5 ${mode === 'vendor' ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-600 hover:bg-zinc-50'}`}>依廠商</button>
+                                <button onClick={() => setMode('sheet')} className={`px-3 py-1.5 ${mode === 'sheet' ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-600 hover:bg-zinc-50'}`}>依工程分類</button>
+                            </div>
+                            <input type="text" value={query} onChange={e => setQuery(e.target.value)} placeholder="搜尋廠商名稱…" className="border border-zinc-300 rounded-lg px-3 py-1.5 text-xs outline-none focus:border-zinc-800 w-full sm:w-52" />
+                            {mode === 'vendor' && (
+                                <label className="flex items-center gap-1.5 cursor-pointer text-xs font-bold text-zinc-600"><input type="checkbox" checked={showItems} onChange={e => setShowItems(e.target.checked)} className="w-3.5 h-3.5" /> 展開時顯示工項明細</label>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div className="bg-white rounded-xl border border-zinc-200 p-3"><div className="text-[10px] font-bold text-zinc-400">廠商數 / 工項數</div><div className="text-base font-black text-zinc-800">{list.length} / {tot.count}</div></div>
+                        <div className="bg-white rounded-xl border border-zinc-200 p-3"><div className="text-[10px] font-bold text-zinc-400">總成本</div><div className="text-base font-black text-amber-900">{fmtMoney(tot.cost)}</div></div>
+                        <div className="bg-white rounded-xl border border-zinc-200 p-3"><div className="text-[10px] font-bold text-zinc-400">總報價（未稅）</div><div className="text-base font-black text-zinc-900">{fmtMoney(tot.price)}</div></div>
+                        <div className="bg-white rounded-xl border border-zinc-200 p-3"><div className="text-[10px] font-bold text-zinc-400">整體毛利率</div><div className="text-base font-black text-emerald-800">{pctText(tot.price, tot.cost)}</div></div>
+                    </div>
+
+                    {list.length === 0 && <div className="bg-white rounded-2xl border border-dashed border-zinc-300 p-10 text-center text-xs text-zinc-400">尚無工項資料</div>}
+
+                    {mode === 'vendor' && filtered.map(v => {
+                        const isOpen = !!open[v.vendor];
+                        const share = tot.cost > 0 ? (v.cost / tot.cost) * 100 : 0;
+                        return (
+                            <div key={v.vendor} className="bg-white rounded-2xl border border-zinc-200/80 shadow-2xs overflow-hidden">
+                                <button onClick={() => setOpen(o => ({ ...o, [v.vendor]: !o[v.vendor] }))} className="w-full text-left px-4 py-3 hover:bg-zinc-50 transition">
+                                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                                        <div className="font-bold text-sm text-zinc-900 flex items-center gap-1.5"><span className="text-zinc-400 text-xs">{isOpen ? '▼' : '▶'}</span>{v.vendor}<span className="text-[10px] font-medium text-zinc-400">{v.count} 項</span></div>
+                                        <div className="flex flex-wrap items-center gap-x-5 gap-y-0.5 text-xs">
+                                            <span className="text-amber-900 font-bold">成本 {fmtMoney(v.cost)}</span>
+                                            <span className="text-zinc-900 font-bold">報價 {fmtMoney(v.price)}</span>
+                                            <span className="text-emerald-800 font-bold">毛利 {pctText(v.price, v.cost)}</span>
+                                        </div>
+                                    </div>
+                                    <div className="mt-2 h-1.5 bg-zinc-100 rounded-full overflow-hidden"><div className="h-full bg-amber-700/70" style={{ width: Math.min(100, share).toFixed(1) + '%' }}></div></div>
+                                    <div className="text-[10px] text-zinc-400 mt-0.5">占總成本 {share.toFixed(1)}%</div>
+                                </button>
+                                {isOpen && (
+                                    <div className="border-t border-zinc-100 overflow-x-auto">
+                                        <table className="w-full text-xs min-w-[520px]">
+                                            <thead className="bg-zinc-50 text-zinc-500 font-bold"><tr><th className="px-4 py-2 text-left">工程分頁</th><th className="px-3 py-2 text-center w-14">項數</th><th className="px-3 py-2 text-right">成本</th><th className="px-3 py-2 text-right">報價</th><th className="px-3 py-2 text-right w-16">毛利率</th></tr></thead>
+                                            <tbody>
+                                                {v.cats.map(c => (
+                                                    <React.Fragment key={c.sheet}>
+                                                        <tr className="border-t border-zinc-100">
+                                                            <td className="px-4 py-1.5 font-medium">{c.sheet}</td>
+                                                            <td className="px-3 py-1.5 text-center">{c.count}</td>
+                                                            <td className="px-3 py-1.5 text-right text-amber-900 font-bold">{fmtMoney(c.cost)}</td>
+                                                            <td className="px-3 py-1.5 text-right font-bold">{fmtMoney(c.price)}</td>
+                                                            <td className="px-3 py-1.5 text-right text-emerald-800">{pctText(c.price, c.cost)}</td>
+                                                        </tr>
+                                                        {showItems && c.items.map(it => (
+                                                            <tr key={it.id} className="text-zinc-500 bg-zinc-50/60">
+                                                                <td className="pl-8 pr-3 py-1 whitespace-pre-wrap">{it.name || '（未命名）'}{it.hideInQuote && <span className="ml-1 text-[10px] text-slate-500">〔不列入報價〕</span>}</td>
+                                                                <td className="px-3 py-1 text-center">{QL.costQtyOf(it)}{QL.costUnitOf(it)}</td>
+                                                                <td className="px-3 py-1 text-right">{fmtMoney(QL.costTotal(it))}</td>
+                                                                <td className="px-3 py-1 text-right">{it.hideInQuote ? '—' : fmtMoney(QL.priceTotal(it))}</td>
+                                                                <td></td>
+                                                            </tr>
+                                                        ))}
+                                                    </React.Fragment>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })}
+
+                    {mode === 'sheet' && bySheet.map(s => (
+                        <div key={s.sheet} className="bg-white rounded-2xl border border-zinc-200/80 shadow-2xs overflow-hidden">
+                            <div className="px-4 py-2.5 bg-zinc-100/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span className="font-bold text-zinc-900">{s.sheet}</span>
+                                <span className="flex gap-4"><b className="text-amber-900">成本 {fmtMoney(s.cost)}</b><b>報價 {fmtMoney(s.price)}</b><b className="text-emerald-800">{pctText(s.price, s.cost)}</b></span>
+                            </div>
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-xs min-w-[480px]">
+                                    <tbody>
+                                        {s.rows.map(r => (
+                                            <tr key={r.vendor} className="border-t border-zinc-100">
+                                                <td className="px-4 py-1.5 font-medium">{r.vendor}<span className="ml-1 text-[10px] text-zinc-400">{r.count} 項</span></td>
+                                                <td className="px-3 py-1.5 text-right text-amber-900 font-bold">{fmtMoney(r.cost)}</td>
+                                                <td className="px-3 py-1.5 text-right font-bold">{fmtMoney(r.price)}</td>
+                                                <td className="px-3 py-1.5 text-right text-emerald-800 w-16">{pctText(r.price, r.cost)}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            );
+        }
 
         function App() {
             // --- 狀態管理 ---
@@ -170,7 +1211,19 @@
             const [isQuantityModalOpen, setIsQuantityModalOpen] = useState(false);
             const [quantityTextInput, setQuantityTextInput] = useState("");
 
-            const [printMode, setPrintMode] = useState('quote'); 
+            const [printMode, setPrintMode] = useState('quote');
+
+            // V4.12 新增狀態
+            const [targetMargin, setTargetMargin] = useState(20);
+            const [roundStep, setRoundStep] = useState(1);
+            const [view, setView] = useState('edit');
+            const [exportOpen, setExportOpen] = useState(false);
+            const [isExporting, setIsExporting] = useState(false);
+            const [prevData, setPrevData] = useState(null);
+            const [manualPairs, setManualPairs] = useState({});
+            const [cmpInternal, setCmpInternal] = useState(false);
+            const [cmpShowSame, setCmpShowSame] = useState(false);
+            const prevInputRef = useRef(null); 
 
             useEffect(() => {
                 let isMounted = true;
@@ -223,14 +1276,16 @@
                 if (!projName) return alert("請先填寫「專案名稱」做為儲存識別檔名！");
 
                 setIsUploading(true);
-                const fileName = `${projName}_IntocanaanEngineering.json`;
-                const stateData = { projectInfo, categories, items, targetBudgets, managementFeeRate, includeTax, designFee };
+                const fileName = `${QL.safeFileName(projName)}_IntocanaanEngineering.json`;
+                const stateData = { projectInfo, categories, items, targetBudgets, managementFeeRate, includeTax, designFee, targetMargin, roundStep };
                 const fileContent = JSON.stringify(stateData, null, 2);
 
                 try {
-                    const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=name='${fileName}' and trashed=false`, {
+                    const safeQ = fileName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                    const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(`name='${safeQ}' and trashed=false`)}`, {
                         headers: { Authorization: `Bearer ${googleAccessToken}` }
                     });
+                    if (!searchRes.ok) throw new Error("搜尋雲端檔案失敗");
                     const searchData = await searchRes.json();
 
                     const metadata = { name: fileName, mimeType: 'application/json' };
@@ -283,34 +1338,35 @@
                 }
             };
 
+            // V4.12：統一的專案套用函式（所有匯入來源都先經過 QL.sanitizeProject 驗證清洗）
+            const applyProject = (p) => {
+                if (p.projectInfo) setProjectInfo({ ...p.projectInfo, notes: p.projectInfo.notes !== undefined ? p.projectInfo.notes : DEFAULT_NOTES });
+                if (p.items) setItems(p.items);
+                if (p.targetBudgets) setTargetBudgets(p.targetBudgets);
+                if (p.managementFeeRate !== undefined) setManagementFeeRate(p.managementFeeRate);
+                if (p.includeTax !== undefined) setIncludeTax(p.includeTax);
+                if (p.designFee !== undefined) setDesignFee(p.designFee);
+                if (p.targetMargin !== undefined) setTargetMargin(p.targetMargin);
+                if (p.roundStep !== undefined) setRoundStep(p.roundStep);
+                setCategories(p.categories);
+                if (p.categories.length > 0) setActiveSheet(p.categories[0]);
+                setManualPairs({});
+            };
+
             const loadDriveFile = async (fileId) => {
                 try {
-                    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+                    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, {
                         headers: { Authorization: `Bearer ${googleAccessToken}` }
                     });
-                    const parsed = await res.json();
-                    
-                    if (parsed.projectInfo) setProjectInfo({...parsed.projectInfo, notes: parsed.projectInfo.notes !== undefined ? parsed.projectInfo.notes : DEFAULT_NOTES});
-                    if (parsed.items) setItems(parsed.items);
-                    if (parsed.targetBudgets) setTargetBudgets(parsed.targetBudgets);
-                    if (parsed.managementFeeRate !== undefined) setManagementFeeRate(parsed.managementFeeRate);
-                    if (parsed.includeTax !== undefined) setIncludeTax(parsed.includeTax);
-                    if (parsed.designFee !== undefined) setDesignFee(parsed.designFee);
-                    
-                    let importedCategories = parsed.categories;
-                    if (!importedCategories || importedCategories.length === 0) {
-                        importedCategories = parsed.items && parsed.items.length > 0 
-                            ? [...new Set(parsed.items.map(i => i.sheetName))] 
-                            : DEFAULT_CATEGORIES;
-                    }
-                    setCategories(importedCategories);
-                    if (importedCategories.length > 0) setActiveSheet(importedCategories[0]);
-                    
+                    if (!res.ok) throw new Error("下載失敗");
+                    const text = await res.text();
+                    if (text.length > QL.LIMITS.MAX_FILE_BYTES) throw new Error("檔案過大");
+                    applyProject(QL.sanitizeProject(JSON.parse(text.replace(/^\uFEFF/, '')), DEFAULT_CATEGORIES));
                     setIsModalOpen(false);
                     alert("✅ 專案載入成功！");
                 } catch (error) {
                     console.error(error);
-                    alert("載入檔案失敗，檔案可能已損毀。");
+                    alert("載入檔案失敗，檔案可能已損毀或格式不符。");
                 }
             };
 
@@ -319,8 +1375,8 @@
             
             const { totalCost, netTotalPrice } = useMemo(() => {
                 return items.reduce((acc, item) => ({
-                    totalCost: acc.totalCost + ((item.quantity || 0) * (item.unitCost || 0)),
-                    netTotalPrice: acc.netTotalPrice + ((item.quantity || 0) * (item.unitPrice || 0))
+                    totalCost: acc.totalCost + QL.costTotal(item),
+                    netTotalPrice: acc.netTotalPrice + QL.priceTotal(item)
                 }), { totalCost: 0, netTotalPrice: 0 });
             }, [items]);
 
@@ -341,11 +1397,11 @@
             }, [currentSheetItems]);
 
             const activeSheetTotalPrice = useMemo(() => {
-                return currentSheetItems.reduce((acc, i) => acc + ((i.quantity || 0) * (i.unitPrice || 0)), 0);
+                return currentSheetItems.reduce((acc, i) => acc + QL.priceTotal(i), 0);
             }, [currentSheetItems]);
 
             const activeSheetTotalCost = useMemo(() => {
-                return currentSheetItems.reduce((acc, i) => acc + ((i.quantity || 0) * (i.unitCost || 0)), 0);
+                return currentSheetItems.reduce((acc, i) => acc + QL.costTotal(i), 0);
             }, [currentSheetItems]);
 
             // --- 網頁操作 Handler ---
@@ -373,7 +1429,7 @@
                 setItems([...items, {
                     id: generateId(), sheetName: activeSheet, status: "○○", 
                     name: "", category: lastItemCategory, provider: "暫時估價", internalNote: "", note: "",
-                    quantity: 1, unit: "式", unitCost: 0, unitPrice: 0
+                    quantity: 1, unit: "式", unitCost: 0, unitPrice: 0, autoPrice: true
                 }]);
             };
 
@@ -400,7 +1456,8 @@
                     quantity: 1,
                     unit: "式",
                     unitCost: 0,
-                    unitPrice: 0
+                    unitPrice: 0,
+                    autoPrice: true
                 }));
 
                 const insertIndex = direction === 'above' ? itemIndexInGlobal : itemIndexInGlobal + 1;
@@ -409,22 +1466,54 @@
                 setItems(newItemsList);
             };
 
-            const handleItemChange = (id, field, value) => {
-                setItems(items.map(item => item.id === id ? { ...item, [field]: value } : item));
+            // V4.12：統一的工項更新（functional update，避免舊狀態覆蓋）。
+            // patch 中值為 undefined 的欄位代表刪除；手動改單價 => 切為手動；自動模式下成本/數量變動 => 重算整數報價
+            const patchItem = (id, patch) => {
+                setItems(prev => prev.map(item => {
+                    if (item.id !== id) return item;
+                    const next = { ...item, ...patch };
+                    Object.keys(patch).forEach(k => { if (next[k] === undefined) delete next[k]; });
+                    if ('unitPrice' in patch) {
+                        next.autoPrice = false;
+                    } else if (next.autoPrice === true && !next.hideInQuote &&
+                        ['unitCost', 'quantity', 'costQty', 'costDiff', 'autoPrice', 'hideInQuote'].some(k => k in patch)) {
+                        const p = QL.calcAutoUnitPrice(next, targetMargin, roundStep);
+                        if (p !== null) next.unitPrice = p;
+                    }
+                    return next;
+                }));
             };
+
+            const handleItemChange = (id, field, value) => patchItem(id, { [field]: value });
 
             const handleMarginChange = (id, newMarginStr) => {
                 let margin = parseFloat(newMarginStr);
                 if (isNaN(margin)) margin = 0;
                 if (margin < 0) margin = 0;
-                if (margin >= 100) margin = 99.9; 
+                if (margin >= 100) margin = 99.9;
 
-                setItems(items.map(item => {
-                    if (item.id === id) {
-                        const newPrice = item.unitCost === 0 ? 0 : Math.round(item.unitCost / (1 - (margin / 100)));
-                        return { ...item, unitPrice: newPrice };
-                    }
-                    return item;
+                setItems(prev => prev.map(item => {
+                    if (item.id !== id) return item;
+                    const p = QL.calcAutoUnitPrice(item, margin, 1);
+                    return { ...item, unitPrice: p === null ? 0 : p, autoPrice: false };
+                }));
+            };
+
+            const handleToggleCostDiff = (item, on) => {
+                if (on) patchItem(item.id, { costDiff: true, costQty: item.quantity, costUnit: item.unit });
+                else patchItem(item.id, { costDiff: undefined, costQty: undefined, costUnit: undefined });
+            };
+
+            const handleApplyAutoAll = (includeManual) => {
+                const msg = includeManual
+                    ? `將依目標毛利率 ${targetMargin}% 重新計算「所有」工項的單位報價（含手動定價與舊資料），會覆蓋現有報價，且無法復原。\n\n建議先下載 JSON 備份。確定要繼續嗎？`
+                    : `將依目標毛利率 ${targetMargin}% 重新計算所有「自動」工項的單位報價。確定要繼續嗎？`;
+                if (!window.confirm(msg)) return;
+                setItems(prev => prev.map(it => {
+                    if (it.hideInQuote) return it;
+                    if (!includeManual && it.autoPrice !== true) return it;
+                    const p = QL.calcAutoUnitPrice(it, targetMargin, roundStep);
+                    return p === null ? it : { ...it, unitPrice: p, autoPrice: true };
                 }));
             };
 
@@ -589,7 +1678,8 @@
                                 quantity: quantity,
                                 unit: unit,
                                 unitCost: price,
-                                unitPrice: price
+                                unitPrice: QL.calcAutoUnitPrice({ unitCost: price, quantity: quantity }, targetMargin, roundStep) || price,
+                                autoPrice: true
                             });
                             successCount++;
                         }
@@ -674,7 +1764,7 @@
             };
 
             const handleExportJSON = () => {
-                const data = JSON.stringify({ projectInfo, categories, items, targetBudgets, managementFeeRate, includeTax, designFee }, null, 2);
+                const data = JSON.stringify({ projectInfo, categories, items, targetBudgets, managementFeeRate, includeTax, designFee, targetMargin, roundStep }, null, 2);
                 const blob = new Blob(["\uFEFF" + data], { type: "application/json;charset=utf-8" });
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
@@ -684,30 +1774,13 @@
                 URL.revokeObjectURL(url);
             };
 
-            const handleImportJSON = (e) => {
-                const file = e.target.files[0];
-                if (!file) return;
-                const reader = new FileReader();
-                reader.onload = (event) => {
-                    try {
-                        const parsed = JSON.parse(event.target.result);
-                        if (parsed.projectInfo) setProjectInfo({...parsed.projectInfo, notes: parsed.projectInfo.notes !== undefined ? parsed.projectInfo.notes : DEFAULT_NOTES});
-                        if (parsed.items) setItems(parsed.items);
-                        if (parsed.targetBudgets) setTargetBudgets(parsed.targetBudgets);
-                        if (parsed.managementFeeRate !== undefined) setManagementFeeRate(parsed.managementFeeRate);
-                        if (parsed.includeTax !== undefined) setIncludeTax(parsed.includeTax);
-                        if (parsed.designFee !== undefined) setDesignFee(parsed.designFee);
-                        
-                        let importedCategories = parsed.categories;
-                        if (!importedCategories || importedCategories.length === 0) {
-                            importedCategories = parsed.items && parsed.items.length > 0 ? [...new Set(parsed.items.map(i => i.sheetName))] : DEFAULT_CATEGORIES;
-                        }
-                        setCategories(importedCategories);
-                        if (importedCategories.length > 0) setActiveSheet(importedCategories[0]);
-                    } catch (err) { alert("JSON 檔案格式錯誤或編碼非 UTF-8！"); }
-                };
-                reader.readAsText(file, "UTF-8");
+            const handleImportJSON = async (e) => {
+                const file = e.target.files && e.target.files[0];
                 e.target.value = null;
+                if (!file) return;
+                try {
+                    applyProject(QL.sanitizeProject(await readJsonFile(file), DEFAULT_CATEGORIES));
+                } catch (err) { alert((err && err.message) || "JSON 檔案格式錯誤或編碼非 UTF-8！"); }
             };
 
             const handleImportAllocationCSV = (e) => {
@@ -805,15 +1878,20 @@
 
                     sheetItems.forEach(item => {
                         const now = new Date().toISOString();
-                        const costAmount = (item.quantity || 0) * (item.unitCost || 0);
-                        const priceAmount = (item.quantity || 0) * (item.unitPrice || 0);
-                        const margin = priceAmount > 0 ? (((priceAmount - costAmount) / priceAmount) * 100).toFixed(1) + "%" : "0.0%";
+                        const costAmount = QL.costTotal(item);
+                        const priceAmount = QL.priceTotal(item);
+                        const mg = QL.marginPct(item);
+                        const margin = mg === null ? "0.0%" : mg.toFixed(1) + "%";
+                        const cQty = QL.costQtyOf(item);
+                        const cUnit = QL.costUnitOf(item) || "式";
+                        const uPrice = item.hideInQuote ? 0 : (item.unitPrice || 0);
+                        const inNote = ((item.hideInQuote ? '[不列入報價單] ' : '') + (item.internalNote || '')).trim() || null;
 
                         aoa.push([
-                            null, "WorkItem", { v: item.id || "", t: 's' }, null, item.status || "○○", item.name || null, item.category || null, item.provider || null, item.internalNote || null, item.note || null,
-                            item.quantity || 0, item.unit || "式", item.quantity || 0, item.unit || "式", item.unitCost || 0, item.unitPrice || 0,
-                            "wis_preparing", item.name || null, item.category || null, item.provider || null, item.internalNote || null, item.note || null,
-                            item.quantity || 0, item.unit || "式", item.quantity || 0, item.unit || "式", item.unitCost || 0, item.unitPrice || 0,
+                            null, "WorkItem", { v: item.id || "", t: 's' }, null, item.status || "○○", item.name || null, item.category || null, item.provider || null, inNote, item.note || null,
+                            cQty, cUnit, item.quantity || 0, item.unit || "式", item.unitCost || 0, uPrice,
+                            "wis_preparing", item.name || null, item.category || null, item.provider || null, inNote, item.note || null,
+                            cQty, cUnit, item.quantity || 0, item.unit || "式", item.unitCost || 0, uPrice,
                             now, costAmount, priceAmount, margin, 0
                         ]);
                     });
@@ -830,6 +1908,92 @@
                 });
                 window.XLSX.writeFile(wb, `${projectInfo.projectName || '未命名專案'}_工程報價單.xlsx`);
             };
+
+            // ===== V4.12 新增：匯出 / 列印 / 版本比對 =====
+            const hiddenStats = useMemo(() => items.reduce((a, i) => i.hideInQuote ? { n: a.n + 1, cost: a.cost + QL.costTotal(i) } : a, { n: 0, cost: 0 }), [items]);
+
+            const cmpDiff = useMemo(() => {
+                if (!prevData) return null;
+                try {
+                    return QL.buildDiff({
+                        prev: prevData.project,
+                        cur: { items, categories, managementFeeRate, designFee, includeTax },
+                        includeInternal: cmpInternal, manualPairs, showUnchanged: cmpShowSame
+                    });
+                } catch (err) { console.error(err); return null; }
+            }, [prevData, items, categories, managementFeeRate, designFee, includeTax, cmpInternal, manualPairs, cmpShowSame]);
+
+            const baseName = () => QL.safeFileName(projectInfo.projectName);
+
+            const triggerPrint = (mode, docTitle) => {
+                setPrintMode(mode);
+                setExportOpen(false);
+                const oldTitle = document.title;
+                setTimeout(() => {
+                    if (docTitle) document.title = docTitle;
+                    try { window.print(); } finally { document.title = oldTitle; }
+                }, 150);
+            };
+
+            const saveWorkbook = async (wb, fileName) => {
+                const buf = await wb.xlsx.writeBuffer();
+                const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url; a.download = fileName;
+                document.body.appendChild(a); a.click(); a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 3000);
+            };
+
+            const withExport = async (fn) => {
+                if (!window.ExcelJS) return alert('Excel 排版引擎（ExcelJS）尚未載入完成，請確認網路連線後再試。');
+                setIsExporting(true); setExportOpen(false);
+                try { await fn(); }
+                catch (err) { console.error(err); alert('匯出失敗：' + ((err && err.message) || err)); }
+                finally { setIsExporting(false); }
+            };
+
+            const exportBase = () => ({ projectInfo, categories, items, managementFeeRate, designFee, includeTax });
+
+            const handleExportFormal = (mode) => withExport(async () => {
+                const wb = QL.buildQuoteWorkbook(window.ExcelJS, exportBase(), mode);
+                await saveWorkbook(wb, `${baseName()}_${mode === 'review' ? '成本檢討表' : '正式報價單'}.xlsx`);
+            });
+
+            const handleExportVendor = () => withExport(async () => {
+                await saveWorkbook(QL.buildVendorWorkbook(window.ExcelJS, exportBase()), `${baseName()}_廠商分類成本報價.xlsx`);
+            });
+
+            const handleExportCompare = () => withExport(async () => {
+                if (!cmpDiff || !prevData) throw new Error('請先匯入前一版 JSON');
+                const wb = QL.buildCompareWorkbook(window.ExcelJS, { diff: cmpDiff, prevInfo: prevData.info, curInfo: projectInfo, internal: cmpInternal });
+                await saveWorkbook(wb, `${baseName()}_報價單版本比對.xlsx`);
+            });
+
+            const handleLoadPrev = async (e) => {
+                const file = e.target.files && e.target.files[0];
+                e.target.value = null;
+                if (!file) return;
+                try {
+                    const p = QL.sanitizeProject(await readJsonFile(file), DEFAULT_CATEGORIES);
+                    if (!p.items) throw new Error('此 JSON 不含工項資料（items），無法比對');
+                    setPrevData({
+                        fileName: file.name,
+                        info: p.projectInfo || {},
+                        project: {
+                            items: p.items, categories: p.categories,
+                            managementFeeRate: p.managementFeeRate !== undefined ? p.managementFeeRate : 10,
+                            designFee: p.designFee || 0,
+                            includeTax: p.includeTax !== undefined ? p.includeTax : true
+                        }
+                    });
+                    setManualPairs({});
+                } catch (err) { alert((err && err.message) || '匯入失敗'); }
+            };
+
+            const handlePair = (curId, prevId) => { if (prevId) setManualPairs(m => ({ ...m, [curId]: prevId })); };
+            const handleUnpair = (curId) => setManualPairs(m => { const n = { ...m }; delete n[curId]; return n; });
+            const marginText = (it) => { const m = QL.marginPct(it); return m === null ? '—' : m.toFixed(0) + '%'; };
 
             const formatCurrency = (num) => new Intl.NumberFormat('zh-TW', { style: 'currency', currency: 'TWD', minimumFractionDigits: 0 }).format(num || 0);
 
@@ -1012,9 +2176,16 @@
                         <div className="text-center">
                             <h1 className="text-3xl md:text-4xl tracking-[0.25em] font-medium text-zinc-900 uppercase">INTOCANAAN DESIGN</h1>
                             <div className="w-10 h-[2px] bg-zinc-900 mx-auto mt-4 mb-3"></div>
-                            <p className="text-zinc-500 text-xs tracking-[0.15em] font-medium">工程預算系統</p>
+                            <p className="text-zinc-500 text-xs tracking-[0.15em] font-medium">工程預算系統 V4.12</p>
                         </div>
                     </header>
+
+                    {/* V4.12 檢視切換 */}
+                    <div className="flex flex-wrap items-center gap-1.5 mb-4 no-print">
+                        {[['edit', '📝 報價編輯'], ['vendor', '🏭 廠商成本'], ['compare', '🔀 版本比對']].map(([k, label]) => (
+                            <button key={k} onClick={() => setView(k)} className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition ${view === k ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50'}`}>{label}</button>
+                        ))}
+                    </div>
 
                     {/* 控制工具列 */}
                     <div className="flex flex-wrap items-center justify-between gap-3 mb-6 no-print border-b border-zinc-200 pb-4">
@@ -1052,15 +2223,38 @@
                             <button onClick={handleExportExcel} className="p-2 bg-zinc-900 text-white rounded-lg hover:bg-black transition shadow-2xs" title="匯出系統 Excel 報表">
                                 <IconFileSpreadsheet />
                             </button>
-                            <button onClick={() => { setPrintMode('quote'); setTimeout(() => window.print(), 100); }} className="p-2 bg-zinc-800 text-white rounded-lg hover:bg-zinc-900 transition shadow-2xs" title="列印正式報價單">
+                            <button onClick={() => triggerPrint('quote', `${baseName()}_正式報價單`)} className="p-2 bg-zinc-800 text-white rounded-lg hover:bg-zinc-900 transition shadow-2xs" title="列印正式報價單">
                                 <IconPrinter />
                             </button>
-                            <button onClick={() => { setPrintMode('internal'); setTimeout(() => window.print(), 100); }} className="p-2 bg-rose-900/80 text-white rounded-lg hover:bg-rose-900 transition shadow-2xs" title="列印內部成本檢討單">
+                            <button onClick={() => triggerPrint('internal', `${baseName()}_成本檢討表`)} className="p-2 bg-rose-900/80 text-white rounded-lg hover:bg-rose-900 transition shadow-2xs" title="列印內部成本檢討單">
                                 <IconSliders />
                             </button>
+
+                            {/* V4.12 匯出選單 */}
+                            <div className="relative">
+                                <button onClick={() => setExportOpen(o => !o)} disabled={isExporting} className="flex items-center gap-1.5 px-3 py-2 bg-emerald-800 text-white rounded-lg hover:bg-emerald-900 disabled:opacity-60 transition shadow-2xs text-xs font-bold" title="匯出正式報價單 / 成本檢討表（PDF、Excel）">
+                                    {isExporting ? <IconLoader /> : <IconDownload />} 匯出 ▾
+                                </button>
+                                {exportOpen && (
+                                    <>
+                                        <div className="fixed inset-0 z-30" onClick={() => setExportOpen(false)}></div>
+                                        <div className="absolute right-0 mt-1 w-64 max-w-[85vw] bg-white border border-zinc-200 rounded-xl shadow-xl z-40 py-1 text-xs">
+                                            <div className="px-3 py-1 text-[10px] font-bold text-zinc-400">PDF（開啟列印視窗 → 另存為 PDF）</div>
+                                            <button onClick={() => triggerPrint('quote', `${baseName()}_正式報價單`)} className="w-full text-left px-3 py-2 hover:bg-zinc-50 font-medium">📄 正式報價單 PDF</button>
+                                            <button onClick={() => triggerPrint('internal', `${baseName()}_成本檢討表`)} className="w-full text-left px-3 py-2 hover:bg-zinc-50 font-medium">📄 成本檢討表 PDF</button>
+                                            <div className="px-3 pt-2 pb-1 text-[10px] font-bold text-zinc-400 border-t border-zinc-100 mt-1">Excel（已排版，可直接列印）</div>
+                                            <button onClick={() => handleExportFormal('quote')} className="w-full text-left px-3 py-2 hover:bg-zinc-50 font-medium">📊 正式報價單 Excel</button>
+                                            <button onClick={() => handleExportFormal('review')} className="w-full text-left px-3 py-2 hover:bg-zinc-50 font-medium">📊 成本檢討表 Excel</button>
+                                            <div className="px-3 pt-2 pb-1 text-[10px] font-bold text-zinc-400 border-t border-zinc-100 mt-1">系統格式</div>
+                                            <button onClick={() => { setExportOpen(false); handleExportExcel(); }} className="w-full text-left px-3 py-2 hover:bg-zinc-50 font-medium">📁 系統 Excel（原格式）</button>
+                                        </div>
+                                    </>
+                                )}
+                            </div>
                         </div>
                     </div>
 
+                    {view === 'edit' && (<>
                     {/* 專案基本資訊 */}
                     <div className="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-2xs mb-6 no-print">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
@@ -1104,7 +2298,32 @@
                         />
                     </div>
 
+                    {/* V4.12 自動報價設定 */}
+                    <div className="bg-white rounded-2xl border border-zinc-200/80 p-4 mb-6 no-print shadow-2xs">
+                        <div className="flex flex-wrap items-end gap-x-6 gap-y-3 text-xs">
+                            <div>
+                                <span className="block font-bold text-zinc-400 mb-1">自動報價・目標毛利率 (%)</span>
+                                <input type="number" value={targetMargin} onChange={e => setTargetMargin(Math.min(Math.max(parseFloat(e.target.value) || 0, 0), 95))} className="w-20 border-b border-zinc-300 focus:border-zinc-800 outline-none pb-0.5 font-bold text-zinc-800 text-right" min="0" max="95" step="0.5" />
+                            </div>
+                            <div>
+                                <span className="block font-bold text-zinc-400 mb-1">報價進位單位</span>
+                                <select value={roundStep} onChange={e => setRoundStep(parseInt(e.target.value, 10) || 1)} className="border-b border-zinc-300 focus:border-zinc-800 outline-none pb-0.5 font-bold text-zinc-800 bg-transparent">
+                                    <option value={1}>1 元（整數）</option>
+                                    <option value={5}>5 元</option>
+                                    <option value={10}>10 元</option>
+                                    <option value={50}>50 元</option>
+                                    <option value={100}>100 元</option>
+                                </select>
+                            </div>
+                            <button onClick={() => handleApplyAutoAll(false)} className="px-3 py-1.5 bg-emerald-800/10 text-emerald-900 border border-emerald-800/20 rounded-lg hover:bg-emerald-800/20 font-bold transition">重算「自動」工項</button>
+                            <button onClick={() => handleApplyAutoAll(true)} className="px-3 py-1.5 bg-amber-800/10 text-amber-900 border border-amber-800/20 rounded-lg hover:bg-amber-800/20 font-bold transition">全部工項套用目標毛利率</button>
+                            <p className="text-[11px] text-zinc-400 flex-1 min-w-[240px] leading-relaxed">新增工項預設為「⚡自動」：輸入單位成本後，系統依目標毛利率算出整數單價。手動改單價或毛利率後會切為「✎手動」，可點單價下方標籤切回。既有資料預設為手動，不會被更動。</p>
+                        </div>
+                    </div>
+                    </>)}
+
                     {/* --- 列印視圖：展開所有分類 --- */}
+                    {printMode !== 'compare' && (
                     <div className="hidden print-only">
                         {/* 第一頁：報價總表 */}
                         <div className="print-page-break">
@@ -1128,10 +2347,10 @@
                                 </thead>
                                 <tbody>
                                     {categories.map((category, idx) => {
-                                        const catItems = items.filter(i => i.sheetName === category);
+                                        const catItems = items.filter(i => i.sheetName === category && (printMode === 'internal' || !i.hideInQuote));
                                         if (catItems.length === 0) return null;
-                                        const catPrice = catItems.reduce((acc, i) => acc + ((i.quantity || 0) * (i.unitPrice || 0)), 0);
-                                        const catCost = catItems.reduce((acc, i) => acc + ((i.quantity || 0) * (i.unitCost || 0)), 0);
+                                        const catPrice = catItems.reduce((acc, i) => acc + QL.priceTotal(i), 0);
+                                        const catCost = catItems.reduce((acc, i) => acc + QL.costTotal(i), 0);
                                         const pageNumberText = CHINESE_NUMS[idx] || (idx + 1);
                                         
                                         return (
@@ -1178,11 +2397,11 @@
                         <div className="pt-4">
                             <h3 className="text-sm font-bold mb-4 text-center bg-zinc-100 py-1.5 border border-zinc-300">工程報價明細</h3>
                             {categories.map((category, idx) => {
-                                const catItems = items.filter(i => i.sheetName === category);
+                                const catItems = items.filter(i => i.sheetName === category && (printMode === 'internal' || !i.hideInQuote));
                                 if (catItems.length === 0) return null;
                                 
-                                const catPrice = catItems.reduce((acc, i) => acc + ((i.quantity || 0) * (i.unitPrice || 0)), 0);
-                                const catCost = catItems.reduce((acc, i) => acc + ((i.quantity || 0) * (i.unitCost || 0)), 0);
+                                const catPrice = catItems.reduce((acc, i) => acc + QL.priceTotal(i), 0);
+                                const catCost = catItems.reduce((acc, i) => acc + QL.costTotal(i), 0);
                                 const map = new Map();
                                 catItems.forEach(item => {
                                     const cat = item.category || '未分類';
@@ -1225,7 +2444,7 @@
                                                                 <tr key={`print-item-${item.id}`}>
                                                                     <td className="text-center font-medium text-zinc-500">{itemIdx + 1}</td>
                                                                     <td className="font-medium">
-                                                                        {item.name}
+                                                                        {item.name}{printMode === 'internal' && item.hideInQuote && <span className="ml-1 text-[10px] text-slate-500 font-normal">〔不列入報價〕</span>}
                                                                         {printMode === 'internal' && item.note && (
                                                                             <div className="text-[10px] text-zinc-500 font-normal">{item.note}</div>
                                                                         )}
@@ -1233,12 +2452,12 @@
                                                                     {printMode === 'quote' && <td className="text-zinc-600 text-[10px]">{item.note}</td>}
                                                                     <td className="text-right">{item.quantity}</td>
                                                                     <td className="text-center">{item.unit}</td>
-                                                                    {printMode === 'internal' && <td className="text-right text-amber-900">{formatCurrency(item.unitCost)}</td>}
-                                                                    {printMode === 'internal' && <td className="text-right font-bold text-amber-900">{formatCurrency(item.quantity * item.unitCost)}</td>}
-                                                                    <td className="text-right">{formatCurrency(item.unitPrice)}</td>
-                                                                    <td className="text-right font-bold">{formatCurrency(item.quantity * item.unitPrice)}</td>
+                                                                    {printMode === 'internal' && <td className="text-right text-amber-900">{formatCurrency(item.unitCost)}{item.costDiff && <div className="text-[9px] text-zinc-500">/{item.costUnit || item.unit} ×{QL.costQtyOf(item)}</div>}</td>}
+                                                                    {printMode === 'internal' && <td className="text-right font-bold text-amber-900">{formatCurrency(QL.costTotal(item))}</td>}
+                                                                    <td className="text-right">{item.hideInQuote ? '—' : formatCurrency(item.unitPrice)}</td>
+                                                                    <td className="text-right font-bold">{item.hideInQuote ? '—' : formatCurrency(QL.priceTotal(item))}</td>
                                                                     {printMode === 'internal' && <td className="text-right font-bold text-emerald-900">
-                                                                        {item.unitPrice > 0 ? (((item.unitPrice - item.unitCost) / item.unitPrice) * 100).toFixed(0) : "0"}%
+                                                                        {marginText(item)}
                                                                     </td>}
                                                                 </tr>
                                                             ))}
@@ -1266,8 +2485,43 @@
                             })}
                         </div>
                     </div>
+                    )}
+
+                    {/* V4.12 版本比對列印視圖 */}
+                    {printMode === 'compare' && cmpDiff && prevData && (
+                        <div className="hidden print-only cmp-print">
+                            <header className="text-center pt-4 pb-3 mb-4 border-b-2 border-zinc-900">
+                                <h1 className="text-xl font-bold tracking-[0.2em] text-zinc-900 uppercase">INTOCANAAN DESIGN</h1>
+                                <h2 className="text-base font-bold mt-2">{projectInfo.projectName} - 報價單版本比對{cmpInternal ? '（內部）' : ''}</h2>
+                                <p className="text-zinc-600 mt-1 text-xs">前版：{prevData.info.projectName} {prevData.info.date}　→　新版：{projectInfo.projectName} {projectInfo.date}</p>
+                                <p className="mt-1 text-[11px] font-bold">
+                                    <span style={{ color: '#1d4ed8' }}>■ 藍色＝新增／增加</span>　
+                                    <span style={{ color: '#dc2626' }}>■ 紅色＝刪減／減少</span>　
+                                    <span style={{ color: '#b45309' }}>■ 橘色＝修改</span>
+                                </p>
+                            </header>
+                            <table className="w-full mb-4 text-xs">
+                                <thead><tr><th className="text-left">項目</th><th className="text-right">前版</th><th className="text-right">新版</th><th className="text-right">差額</th></tr></thead>
+                                <tbody>
+                                    {[['未稅工程總計', cmpDiff.prevTotals.netTotalPrice, cmpDiff.curTotals.netTotalPrice],
+                                      ['工程監管費', cmpDiff.prevTotals.managementFee, cmpDiff.curTotals.managementFee],
+                                      ['設計費', cmpDiff.prevTotals.designFee, cmpDiff.curTotals.designFee],
+                                      ['營業稅', cmpDiff.prevTotals.tax, cmpDiff.curTotals.tax],
+                                      ['總預算金額', cmpDiff.prevTotals.grossTotal, cmpDiff.curTotals.grossTotal]].map(([label, a, b], i) => (
+                                        <tr key={label} className={i === 4 ? 'font-bold' : ''}>
+                                            <td>{label}</td><td className="text-right">{fmtMoney(a)}</td><td className="text-right">{fmtMoney(b)}</td>
+                                            <td className="text-right font-bold" style={{ color: deltaColor(b - a) }}>{fmtDelta(b - a)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                            <p className="text-xs font-bold mb-2">項目異動：<span style={{ color: '#1d4ed8' }}>新增 {cmpDiff.counts.added}</span>　<span style={{ color: '#dc2626' }}>刪減 {cmpDiff.counts.removed}</span>　<span style={{ color: '#b45309' }}>修改 {cmpDiff.counts.modified}</span></p>
+                            <CompareTable diff={cmpDiff} internal={cmpInternal} editable={false} manualPairs={manualPairs} onPair={handlePair} onUnpair={handleUnpair} />
+                        </div>
+                    )}
 
                     {/* --- 網頁操作介面 --- */}
+                    {view === 'edit' && (
                     <div className="no-print">
                         {/* 分頁頁籤 */}
                         <div className="flex flex-wrap items-center gap-1.5 pb-3 mb-4 border-b border-zinc-200">
@@ -1276,7 +2530,7 @@
                                 const isActive = activeSheet === category;
                                 const pageNumberText = CHINESE_NUMS[idx] || (idx + 1);
                                 
-                                const catActual = items.filter(i => i.sheetName === category).reduce((acc, i) => acc + ((i.quantity || 0) * (i.unitPrice || 0)), 0);
+                                const catActual = items.filter(i => i.sheetName === category).reduce((acc, i) => acc + QL.priceTotal(i), 0);
                                 const hasWarning = targetBudgets[category] && catActual > targetBudgets[category];
 
                                 return (
@@ -1344,11 +2598,11 @@
                                             <th className="px-3 py-3 min-w-[160px]">報價備註</th>
                                             <th className="px-3 py-3 w-24 text-right">數量</th>
                                             <th className="px-3 py-3 w-16 text-center">單位</th>
-                                            <th className="px-3 py-3 w-28 text-right text-amber-900">單位成本</th>
+                                            <th className="px-3 py-3 min-w-[150px] text-right text-amber-900">單位成本</th>
                                             <th className="px-3 py-3 w-28 text-right text-zinc-900">單位報價</th>
                                             <th className="px-3 py-3 w-28 text-right">小計報價</th>
                                             <th className="px-3 py-3 w-24 text-center text-emerald-800">毛利率 (%)</th>
-                                            <th className="px-3 py-3 w-28 text-center">操作</th>
+                                            <th className="px-3 py-3 min-w-[170px] text-center">操作</th>
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-zinc-100">
@@ -1370,7 +2624,7 @@
                                                         </td>
                                                     </tr>
                                                     {itemsInCat.map((item, itemIdx) => (
-                                                        <tr key={item.id} className="hover:bg-zinc-50/80 transition">
+                                                        <tr key={item.id} className={`transition ${item.hideInQuote ? 'bg-slate-100/70 hover:bg-slate-100' : 'hover:bg-zinc-50/80'}`}>
                                                             <td className="px-2 py-1.5 text-center font-semibold text-zinc-400">{itemIdx + 1}</td>
                                                             
                                                             <td className="px-3 py-1.5">
@@ -1407,26 +2661,61 @@
                                                             </td>
                                                             
                                                             <td className="px-3 py-1.5"><input type="number" value={item.quantity} onChange={e => handleItemChange(item.id, 'quantity', parseFloat(e.target.value) || 0)} className="w-full text-right border border-zinc-200/80 rounded-lg px-2 py-1 outline-none focus:border-zinc-800 bg-white" min="0" step="0.1" /></td>
-                                                            <td className="px-3 py-1.5"><input type="text" value={item.unit} onChange={e => handleItemChange(item.id, 'unit', e.target.value)} className="w-full text-center border border-zinc-200/80 rounded-lg px-1 py-1 outline-none focus:border-zinc-800 bg-white" /></td>
-                                                            <td className="px-3 py-1.5"><input type="number" value={item.unitCost} onChange={e => handleItemChange(item.id, 'unitCost', parseFloat(e.target.value) || 0)} className="w-full text-right border border-amber-200/80 bg-amber-50/50 rounded-lg px-2 py-1 outline-none focus:border-amber-800 text-amber-900 font-medium" min="0" step="100" /></td>
-                                                            <td className="px-3 py-1.5"><input type="number" value={item.unitPrice} onChange={e => handleItemChange(item.id, 'unitPrice', parseFloat(e.target.value) || 0)} className="w-full text-right border border-zinc-300 bg-white rounded-lg px-2 py-1 outline-none focus:border-zinc-900 text-zinc-900 font-bold" min="0" step="100" /></td>
-                                                            <td className="px-3 py-1.5 text-right font-bold text-zinc-800">{formatCurrency(item.quantity * item.unitPrice)}</td>
-                                                            
+                                                            <td className="px-3 py-1.5"><input type="text" value={item.unit} maxLength={20} onChange={e => handleItemChange(item.id, 'unit', e.target.value)} className="w-full text-center border border-zinc-200/80 rounded-lg px-1 py-1 outline-none focus:border-zinc-800 bg-white" /></td>
+
+                                                            {/* 單位成本 + 成本數量/單位（V4.12）*/}
+                                                            <td className="px-3 py-1.5 min-w-[150px]">
+                                                                <input type="number" value={item.unitCost} onChange={e => handleItemChange(item.id, 'unitCost', parseFloat(e.target.value) || 0)} className="w-full text-right border border-amber-200/80 bg-amber-50/50 rounded-lg px-2 py-1 outline-none focus:border-amber-800 text-amber-900 font-medium" min="0" step="100" title={item.costDiff ? `每 ${item.costUnit || '成本單位'} 的成本` : '單位成本'} />
+                                                                {item.costDiff ? (
+                                                                    <div className="mt-1">
+                                                                        <div className="flex items-center gap-1 text-[10px] text-amber-900">
+                                                                            <span className="shrink-0">成本量</span>
+                                                                            <input type="number" value={item.costQty} onChange={e => handleItemChange(item.id, 'costQty', parseFloat(e.target.value) || 0)} className="w-14 text-right border border-amber-200 bg-amber-50/60 rounded px-1 py-0.5 outline-none focus:border-amber-800" min="0" step="0.1" title="成本數量" />
+                                                                            <input type="text" value={item.costUnit || ''} maxLength={20} onChange={e => handleItemChange(item.id, 'costUnit', e.target.value)} placeholder="單位" className="w-10 text-center border border-amber-200 bg-amber-50/60 rounded px-1 py-0.5 outline-none focus:border-amber-800" title="成本單位" />
+                                                                            <button onClick={() => handleToggleCostDiff(item, false)} className="text-zinc-400 hover:text-rose-600 px-0.5" title="還原為與報價相同的數量／單位">✕</button>
+                                                                        </div>
+                                                                        <div className="text-[10px] text-zinc-400 text-right mt-0.5">成本小計 {formatCurrency(QL.costTotal(item))}</div>
+                                                                    </div>
+                                                                ) : (
+                                                                    <button onClick={() => handleToggleCostDiff(item, true)} className="mt-1 text-[10px] text-amber-800/70 hover:text-amber-900 underline decoration-dotted" title="成本與報價的計算單位不同時使用">成本單位不同？</button>
+                                                                )}
+                                                            </td>
+
+                                                            {/* 單位報價 + 自動/手動（V4.12）*/}
                                                             <td className="px-3 py-1.5">
-                                                                <div className="flex items-center justify-end bg-emerald-50/50 rounded-lg border border-emerald-200/80 px-1.5 py-1">
-                                                                    <input 
-                                                                        type="number"
-                                                                        value={item.unitPrice > 0 ? (((item.unitPrice - item.unitCost) / item.unitPrice) * 100).toFixed(1) : ""} 
-                                                                        onChange={(e) => handleMarginChange(item.id, e.target.value)}
-                                                                        className="w-full text-right bg-transparent outline-none text-emerald-900 font-bold text-xs" 
-                                                                        min="0" max="99.9" step="0.1" placeholder="0.0"
-                                                                    />
-                                                                    <span className="text-emerald-900 font-bold text-[10px] ml-0.5">%</span>
-                                                                </div>
+                                                                {item.hideInQuote ? (
+                                                                    <div className="w-full text-center text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 rounded-lg px-1 py-1.5" title="此工項已隱藏於報價單，不對業主報價">不報價</div>
+                                                                ) : (
+                                                                    <>
+                                                                        <input type="number" value={item.unitPrice} onChange={e => handleItemChange(item.id, 'unitPrice', parseFloat(e.target.value) || 0)} className="w-full text-right border border-zinc-300 bg-white rounded-lg px-2 py-1 outline-none focus:border-zinc-900 text-zinc-900 font-bold" min="0" step="1" />
+                                                                        <button onClick={() => patchItem(item.id, { autoPrice: item.autoPrice !== true })} className={`mt-1 text-[10px] font-bold ${item.autoPrice === true ? 'text-emerald-700' : 'text-zinc-400 hover:text-zinc-700'}`} title={item.autoPrice === true ? `自動：依目標毛利率 ${targetMargin}% 計算（點擊改為手動）` : '手動定價（點擊改為自動計算）'}>
+                                                                            {item.autoPrice === true ? `⚡自動 ${targetMargin}%` : '✎手動'}
+                                                                        </button>
+                                                                    </>
+                                                                )}
+                                                            </td>
+                                                            <td className="px-3 py-1.5 text-right font-bold text-zinc-800">{item.hideInQuote ? <span className="text-slate-400">—</span> : formatCurrency(QL.priceTotal(item))}</td>
+
+                                                            <td className="px-3 py-1.5">
+                                                                {item.hideInQuote ? (
+                                                                    <div className="text-center text-zinc-300">—</div>
+                                                                ) : (
+                                                                    <div className="flex items-center justify-end bg-emerald-50/50 rounded-lg border border-emerald-200/80 px-1.5 py-1">
+                                                                        <input
+                                                                            type="number"
+                                                                            value={(() => { const m = QL.marginPct(item); return m === null ? "" : m.toFixed(1); })()}
+                                                                            onChange={(e) => handleMarginChange(item.id, e.target.value)}
+                                                                            className="w-full text-right bg-transparent outline-none text-emerald-900 font-bold text-xs"
+                                                                            min="0" max="99.9" step="0.1" placeholder="0.0"
+                                                                        />
+                                                                        <span className="text-emerald-900 font-bold text-[10px] ml-0.5">%</span>
+                                                                    </div>
+                                                                )}
                                                             </td>
 
                                                             <td className="px-3 py-1.5 text-center whitespace-nowrap">
                                                                 <div className="flex items-center justify-center gap-1">
+                                                                    <button onClick={() => patchItem(item.id, { hideInQuote: item.hideInQuote ? undefined : true })} className={`p-1 rounded ${item.hideInQuote ? 'text-slate-700 bg-slate-200 hover:bg-slate-300' : 'text-zinc-400 hover:text-slate-700 hover:bg-slate-100'}`} title={item.hideInQuote ? '目前：隱藏於報價單（僅計成本）。點擊恢復顯示' : '隱藏於報價單（僅列入成本，不對業主報價）'}>{item.hideInQuote ? <IconEyeOff /> : <IconEye />}</button>
                                                                     <button onClick={() => handleInsertItem(item.id, 'above')} className="text-zinc-400 hover:text-emerald-700 p-1 hover:bg-emerald-50 rounded" title="向上插列"><IconInsertAbove /></button>
                                                                     <button onClick={() => handleInsertItem(item.id, 'below')} className="text-zinc-400 hover:text-emerald-700 p-1 hover:bg-emerald-50 rounded" title="向下插列"><IconInsertBelow /></button>
                                                                     <button onClick={() => handleMoveItem(item.id, 'up')} className="text-zinc-400 hover:text-zinc-800 p-1 hover:bg-zinc-100 rounded" title="上移"><IconArrowUp /></button>
@@ -1507,10 +2796,29 @@
                                 <div className="text-xs text-zinc-600 mt-2 font-medium flex items-center justify-end gap-2">
                                     <span className="bg-white/80 border border-zinc-300/60 px-2 py-0.5 rounded-md">總成本 {formatCurrency(totalCost)}</span>
                                     <span className="bg-white/80 border border-zinc-300/60 px-2 py-0.5 rounded-md">總毛利 {formatCurrency(profit)}</span>
+                                    {hiddenStats.n > 0 && <span className="bg-slate-100 border border-slate-300/60 px-2 py-0.5 rounded-md" title="隱藏於報價單的工項：只計成本，不對業主報價">不報價成本 {hiddenStats.n} 項 {formatCurrency(hiddenStats.cost)}</span>}
                                 </div>
                             </div>
                         </div>
                     </div>
+                    )}
+
+                    {view === 'vendor' && (
+                        <VendorView items={items} categories={categories} onExcel={handleExportVendor} busy={isExporting} />
+                    )}
+
+                    {view === 'compare' && (
+                        <CompareView
+                            prevData={prevData} diff={cmpDiff} internal={cmpInternal} showSame={cmpShowSame}
+                            onInternal={setCmpInternal} onShowSame={setCmpShowSame}
+                            onPick={() => prevInputRef.current && prevInputRef.current.click()}
+                            onClear={() => { setPrevData(null); setManualPairs({}); }}
+                            onPdf={() => triggerPrint('compare', `${baseName()}_報價單版本比對`)}
+                            onExcel={handleExportCompare} busy={isExporting}
+                            manualPairs={manualPairs} onPair={handlePair} onUnpair={handleUnpair}
+                            inputRef={prevInputRef} onFile={handleLoadPrev}
+                        />
+                    )}
                 </div>
             );
         }
