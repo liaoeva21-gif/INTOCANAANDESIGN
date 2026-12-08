@@ -1,0 +1,1696 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>INTOCANAAN DESIGN | 工程驗收系統 V1.13</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" integrity="sha384-DGyLxAyjq0f9SPpVevD6IgztCFlnMF6oW/XQGmfe+IsZ8TqEiDrcHkMLKI6fiB/Z" crossorigin="anonymous"></script>
+    <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js" integrity="sha384-gTGxhz21lVGYNMcdJOyq01Edg0jhn/c22nsx0kyqP0TxaV5WVdsSH1fSDUf5YJj1" crossorigin="anonymous"></script>
+    <script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js" integrity="sha384-AISI5AuDG6E8DeEiFMVB3rGQxhZt24OU0avMp+GMV64+tpnA3+Z6F5MT0f96iPva" crossorigin="anonymous"></script>
+    <!-- ExcelJS：匯出 Excel（PDF 版面） -->
+    <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" integrity="sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz" crossorigin="anonymous"></script>
+    
+    <!-- Google Identity Services SDK -->
+    <script id="google-gsi-client" src="https://accounts.google.com/gsi/client" async defer></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700;900&display=swap');
+        body { font-family: 'Noto Sans TC', 'Helvetica Neue', Arial, sans-serif; background-color: #f9fafb; color: #111827; }
+        
+        /* 隱藏捲軸 */
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        /* 表格與自動換行設定 */
+        table {
+            table-layout: fixed !important; 
+            width: 100% !important; 
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+        }
+        th, td {
+            white-space: normal !important; 
+            word-break: break-word; 
+            vertical-align: top;
+        }
+
+        /* 輸入框與文字區域優化 */
+        input, textarea, select {
+            width: 100% !important;
+            box-sizing: border-box;
+            background: transparent;
+            border: none;
+            outline: none;
+        }
+        textarea { resize: none; overflow: hidden; }
+
+        .print-only { display: none; }
+        
+        /* ==========================================
+           瀏覽器原生列印專用樣式 (@media print)
+           ========================================== */
+        @media print {
+            body {
+                background-color: white !important;
+                color: #111827 !important;
+                margin: 0 !important;
+                padding: 0 !important;
+            }
+            
+            .no-print { display: none !important; }
+            .print-only { display: block !important; }
+            .action-column { display: none !important; }
+
+            @page {
+                size: A4 portrait;
+                margin: 12mm 10mm 12mm 10mm;
+            }
+
+            /* 強制表格外觀與邊框 */
+            table {
+                table-layout: fixed !important;
+                width: 100% !important;
+                border-collapse: collapse !important;
+            }
+            th, td {
+                border: 1px solid #d1d5db !important;
+                padding: 6px 5px !important;
+            }
+            th {
+                background-color: #f3f4f6 !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+                color: #374151 !important;
+                font-size: 13px !important;
+            }
+
+            /* 一般輸入框與下拉選單 */
+            input:not(.project-name-input), textarea, select {
+                color: #111827 !important;
+                font-size: 12px !important;
+                font-weight: 500 !important;
+                -webkit-appearance: none;
+                appearance: none;
+                background-color: transparent !important;
+                border: none !important;
+                box-shadow: none !important;
+            }
+
+            /* 專案名稱放大列印樣式 */
+            .project-name-input {
+                font-size: 24px !important;
+                font-weight: 900 !important;
+                color: #111827 !important;
+                background-color: transparent !important;
+                border: none !important;
+                box-shadow: none !important;
+            }
+
+            select { text-align-last: left; padding-left: 2px; }
+            textarea::placeholder, input::placeholder { color: transparent !important; }
+
+            /* 照片尺寸限制防破版 */
+            img {
+                max-width: 100% !important;
+                height: auto !important;
+                max-height: 70px !important;
+                object-fit: contain;
+                margin: 0 auto;
+                display: block;
+                box-shadow: none !important;
+                border: none !important;
+            }
+
+            /* 列印模式 A：僅列印當前分頁 */
+            body.print-mode-current .print-category-block {
+                display: none !important;
+            }
+            body.print-mode-current .print-category-block.print-current-tab {
+                display: block !important;
+                page-break-inside: avoid;
+            }
+
+            /* 列印模式 B：列印完整報告 */
+            body.print-mode-all .print-category-block {
+                display: block !important;
+                page-break-inside: avoid;
+                margin-bottom: 20px;
+            }
+            body.print-mode-all .print-category-block + .print-category-block {
+                page-break-before: always;
+                break-before: page;
+            }
+        }
+
+        .select-custom { -webkit-appearance: none; -moz-appearance: none; appearance: none; text-align-last: center; }
+        
+        /* 覆驗狀態高亮動畫 */
+        @keyframes pulse-red { 0%, 100% { background-color: #fef2f2; } 50% { background-color: #fee2e2; } }
+        .row-defect { animation: pulse-red 3s infinite; }
+
+        /* ==========================================
+           V1.12 新增樣式
+           ========================================== */
+        textarea { field-sizing: content; }
+        .avoid-break { break-inside: avoid; page-break-inside: avoid; }
+        @media print {
+            .avoid-break { break-inside: avoid; page-break-inside: avoid; }
+            tr { break-inside: avoid; page-break-inside: avoid; }
+            .recheck-row td {
+                background-color: #fef2f2 !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+            }
+            input::-webkit-calendar-picker-indicator { display: none !important; }
+            /* 空白的日期/時間欄位列印時不顯示 mm/dd/yyyy 預設文字 */
+            input[type="date"][value=""], input[type="time"][value=""] { color: transparent !important; }
+            button { color: inherit !important; }
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script id="accept-lib">
+(function (global) {
+    'use strict';
+
+    /* ============ 基礎工具 ============ */
+    const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+    const arr = v => Array.isArray(v) ? v : [];
+    const str = v => typeof v === 'string' ? v : (typeof v === 'number' ? String(v) : '');
+    const oneOf = (v, list, d) => list.includes(v) ? v : d;
+    const uid = () => Math.random().toString(36).slice(2, 11);
+    const pad = n => String(n).padStart(2, '0');
+    // 以「本地時區」取得日期（避免台灣 00:00~08:00 被 UTC 換算成前一天）
+    const todayLocal = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+    const nowLocal = () => { const d = new Date(); return `${todayLocal()}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+    const splitDT = v => { const p = str(v).split('T'); return [p[0] || '', p[1] || '']; };
+    const fmtDT = v => splitDT(v).filter(Boolean).join('\n');
+    const fmtDateCN = s => {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str(s));
+        return m ? `${m[1]}年${m[2]}月${m[3]}日` : (str(s) || '      年      月      日');
+    };
+    const safeFileName = s => (str(s).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim().slice(0, 80)) || '未命名';
+    const safeImg = v => (typeof v === 'string' && /^data:image\/(png|jpe?g|gif|webp|bmp);base64,/i.test(v)) ? v : null;
+    // Google Drive 查詢字串跳脫（避免專案名稱含單引號造成查詢語法錯誤 / 注入）
+    const escapeDriveQuery = s => str(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+    const STATUS_KEYS = ['pending', 'pass', 'defect', 'fixed'];
+    const STATUS_LABEL = { pending: '未驗收', pass: '合格', defect: '缺失', fixed: '已改善' };
+
+    /* ============ 完工驗收：預設內容 ============ */
+    const COMPLETION_CHECKS = [
+        ['天花工程', '平整度、接縫、油漆表面'],
+        ['牆面工程', '油漆、壁紙、特殊塗料'],
+        ['地坪工程', '磁磚、木地板、收邊'],
+        ['木作工程', '櫃體、門片、抽屜、五金'],
+        ['門窗工程', '開關順暢、五金、玻璃'],
+        ['水電工程', '插座、開關、照明、迴路'],
+        ['給排水工程', '水龍頭、排水、漏水檢查'],
+        ['空調工程', '冷房、排水、設備運轉'],
+        ['衛浴工程', '衛浴設備、防水、排水'],
+        ['清潔工程', '地坪、玻璃、櫃體清潔']
+    ];
+    const HANDOVER_ITEMS = [
+        '設備使用說明及操作教學', '電器、燈具及設備保固資料', '五金及材料相關資料',
+        '水電配置及相關竣工圖', '門鎖、鑰匙及遙控器', '工程完工照片', '現場清潔及廢棄物清運完成'
+    ];
+    const CONCLUSIONS = [
+        ['pass', '驗收合格，同意辦理工程交屋。'],
+        ['conditional', '有條件驗收，待缺失改善完成後複驗。'],
+        ['fail', '驗收不合格，需改善後重新驗收。']
+    ];
+    const RESULTS = ['pending', 'pass', 'fail'];
+
+    const blankDefect = () => ({ id: uid(), content: '', deadline: '', recheckDate: '', done: false });
+
+    function makeVersion(type, opts) {
+        const existing = arr(opts && opts.existing);
+        const n = existing.filter(x => x.type === type).length;
+        const label = type === 'initial' ? (n ? `初驗${n + 1}` : '初驗') : `覆驗${n + 1}`;
+        return {
+            id: uid(), type, label, fromId: '',
+            basic: { name: str(opts && opts.name), address: '', owner: '', contractor: '', completeDate: '', inspectDate: todayLocal() },
+            checks: COMPLETION_CHECKS.map(([category, content]) => ({ id: uid(), category, content, time: '', result: 'pending', note: '' })),
+            defects: [blankDefect(), blankDefect(), blankDefect()],
+            handover: HANDOVER_ITEMS.map(label => ({ id: uid(), label, checked: false })),
+            conclusion: '',
+            signOwner: '', signOwnerDate: '', signContractor: '', signContractorDate: ''
+        };
+    }
+
+    // 由既有版本複製出「覆驗」版本：待改善項目重設為未驗，其餘沿用
+    function makeRecheckFrom(src, existing) {
+        const n = arr(existing).filter(x => x.type === 'recheck').length;
+        return {
+            id: uid(), type: 'recheck', label: `覆驗${n + 1}`, fromId: src.id,
+            basic: { ...src.basic, inspectDate: todayLocal() },
+            checks: src.checks.map(c => c.result === 'fail'
+                ? { ...c, id: uid(), result: 'pending', time: '' }
+                : { ...c, id: uid() }),
+            defects: src.defects.map(d => ({ ...d, id: uid() })),
+            handover: src.handover.map(h => ({ ...h, id: uid() })),
+            conclusion: '',
+            signOwner: src.signOwner, signOwnerDate: '', signContractor: src.signContractor, signContractorDate: ''
+        };
+    }
+
+    function defaultCompletion(name) {
+        const v = makeVersion('initial', { name, existing: [] });
+        return { versions: [v], activeId: v.id };
+    }
+
+    /* ============ 資料驗證 / 正規化（匯入 JSON、雲端載入共用） ============ */
+    function normRecheck(r) {
+        if (!isObj(r)) return null;
+        return { id: str(r.id) || uid(), time: str(r.time), content: str(r.content), result: oneOf(r.result, RESULTS, 'pending') };
+    }
+    function normItem(r) {
+        if (!isObj(r)) return null;
+        return {
+            id: str(r.id) || uid(),
+            category: str(r.category),
+            subCategory: str(r.subCategory),
+            content: str(r.content),
+            status: oneOf(r.status, STATUS_KEYS, 'pending'),
+            remark: str(r.remark),
+            reinspectDate: str(r.reinspectDate),
+            photoUrl: safeImg(r.photoUrl),
+            inspectTime: str(r.inspectTime),                       // 新增欄位（舊檔無此欄 → 空字串）
+            rechecks: arr(r.rechecks).map(normRecheck).filter(Boolean) // 新增欄位（舊檔無此欄 → 空陣列）
+        };
+    }
+    function normVersion(v) {
+        if (!isObj(v)) return null;
+        const b = isObj(v.basic) ? v.basic : {};
+        const type = oneOf(v.type, ['initial', 'recheck'], 'initial');
+        return {
+            id: str(v.id) || uid(), type,
+            label: str(v.label) || (type === 'recheck' ? '覆驗' : '初驗'),
+            fromId: str(v.fromId),
+            basic: { name: str(b.name), address: str(b.address), owner: str(b.owner), contractor: str(b.contractor), completeDate: str(b.completeDate), inspectDate: str(b.inspectDate) },
+            checks: arr(v.checks).filter(isObj).map(c => ({ id: str(c.id) || uid(), category: str(c.category), content: str(c.content), time: str(c.time), result: oneOf(c.result, RESULTS, 'pending'), note: str(c.note) })),
+            defects: arr(v.defects).filter(isObj).map(d => ({ id: str(d.id) || uid(), content: str(d.content), deadline: str(d.deadline), recheckDate: str(d.recheckDate), done: d.done === true })),
+            handover: arr(v.handover).filter(isObj).map(h => ({ id: str(h.id) || uid(), label: str(h.label), checked: h.checked === true })),
+            conclusion: oneOf(v.conclusion, ['', 'pass', 'conditional', 'fail'], ''),
+            signOwner: str(v.signOwner), signOwnerDate: str(v.signOwnerDate),
+            signContractor: str(v.signContractor), signContractorDate: str(v.signContractorDate)
+        };
+    }
+    function normCompletion(raw) {
+        if (!isObj(raw)) return null;
+        const versions = arr(raw.versions).map(normVersion).filter(Boolean);
+        if (!versions.length) return null;
+        return { versions, activeId: versions.some(x => x.id === raw.activeId) ? raw.activeId : versions[0].id };
+    }
+    function normalizeProjectFile(p) {
+        if (!isObj(p)) return null;
+        const out = {};
+        if (isObj(p.projectInfo)) {
+            out.projectInfo = { name: str(p.projectInfo.name), date: str(p.projectInfo.date), inspector: str(p.projectInfo.inspector), designer: str(p.projectInfo.designer) };
+        }
+        if (Array.isArray(p.items)) out.items = p.items.map(normItem).filter(Boolean);
+        if (Array.isArray(p.categories)) out.categories = [...new Set(p.categories.map(c => str(c).trim()).filter(Boolean))];
+        if (out.items) { // 避免有資料但分類不在清單而「看不見」
+            const cats = out.categories || [];
+            out.items.forEach(i => { if (i.category && !cats.includes(i.category)) cats.push(i.category); });
+            out.categories = cats;
+        }
+        out.completion = normCompletion(p.completion); // 舊檔沒有 → null
+        if (!out.projectInfo && !out.items && !out.categories) return null;
+        return out;
+    }
+
+    /* ============ 圖片：轉成 JPEG（ExcelJS 不支援 webp 等格式） ============ */
+    function prepareImage(dataUrl, maxW = 400, maxH = 300) {
+        return new Promise(resolve => {
+            if (!safeImg(dataUrl) || typeof Image === 'undefined') return resolve(null);
+            const img = new Image();
+            img.onload = () => {
+                try {
+                    const s = Math.min(1, maxW / img.naturalWidth, maxH / img.naturalHeight);
+                    const w = Math.max(1, Math.round(img.naturalWidth * s)), h = Math.max(1, Math.round(img.naturalHeight * s));
+                    const c = document.createElement('canvas'); c.width = w; c.height = h;
+                    const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
+                    resolve({ base64: c.toDataURL('image/jpeg', 0.85), w, h });
+                } catch (e) { resolve(null); }
+            };
+            img.onerror = () => resolve(null);
+            img.src = dataUrl;
+        });
+    }
+
+    /* ============ Excel（PDF 版面）匯出 ============ */
+    const FONT_NAME = 'Microsoft JhengHei';
+    const thin = { style: 'thin', color: { argb: 'FF9CA3AF' } };
+    const BORDER = { top: thin, left: thin, bottom: thin, right: thin };
+    const FILL = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+    const box = b => b ? '☑' : '□';
+
+    const textW = s => { let w = 0; for (const ch of String(s)) w += ch.charCodeAt(0) > 0xff ? 2 : 1; return w; };
+    const lineCount = (text, width) => String(text == null ? '' : text).split('\n')
+        .reduce((a, p) => a + Math.max(1, Math.ceil(textW(p) / Math.max(1, width * 0.9))), 0);
+    const heightFor = (n, min = 20) => Math.max(min, n * 13.5 + 7);
+
+    function sheetOpts() {
+        return {
+            pageSetup: {
+                paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+                horizontalCentered: true,
+                margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.6, header: 0.25, footer: 0.3 }
+            },
+            headerFooter: { oddFooter: '&C&9第 &P 頁 / 共 &N 頁' },
+            views: [{ showGridLines: false }]
+        };
+    }
+    function uniqueSheetName(wb, base) {
+        const clean = (String(base).replace(/[\\/?*[\]:]/g, '').trim() || 'Sheet').slice(0, 31);
+        let name = clean, i = 2;
+        while (wb.getWorksheet(name)) { const suf = `(${i++})`; name = clean.slice(0, 31 - suf.length) + suf; }
+        return name;
+    }
+
+    // 寫入一格（可跨欄合併）
+    function put(ws, r, c1, c2, value, o) {
+        o = o || {};
+        if (c2 > c1) ws.mergeCells(r, c1, r, c2);
+        const cell = ws.getCell(r, c1);
+        cell.value = value == null ? '' : value;
+        for (let c = c1; c <= c2; c++) {
+            const x = ws.getCell(r, c);
+            if (!o.noBorder) x.border = BORDER;
+            if (o.fill) x.fill = FILL(o.fill);
+        }
+        cell.font = { name: FONT_NAME, size: o.size || 10, bold: !!o.bold, italic: !!o.italic, color: o.color ? { argb: o.color } : undefined };
+        cell.alignment = { vertical: o.v || 'top', horizontal: o.h || 'left', wrapText: true };
+        return cell;
+    }
+
+    function titleBlock(ws, r, ncol, sub) {
+        put(ws, r, 1, ncol, 'INTOCANAAN DESIGN', { noBorder: true, size: 10, color: 'FF6B7280', h: 'center', v: 'middle' });
+        ws.getRow(r).height = 16;
+        put(ws, r + 1, 1, ncol, sub, { noBorder: true, size: 18, bold: true, h: 'center', v: 'middle' });
+        ws.getRow(r + 1).height = 32;
+        return r + 2;
+    }
+    const spacer = (ws, r, h = 8) => { ws.getRow(r).height = h; return r + 1; };
+
+    async function addProgressSheet(wb, ctx) {
+        const { projectInfo, categories, items } = ctx;
+        const W = [10, 28, 9, 14, 24, 12, 14];
+        const N = W.length;
+        const ws = wb.addWorksheet(uniqueSheetName(wb, '施工期間驗收'), sheetOpts());
+        ws.columns = W.map(width => ({ width }));
+
+        let r = titleBlock(ws, 1, N, '工程驗收單（施工期間）');
+        const total = items.length, pass = items.filter(i => i.status === 'pass').length,
+            fixed = items.filter(i => i.status === 'fixed').length, defect = items.filter(i => i.status === 'defect').length;
+        const progress = total ? Math.round(((pass + fixed) / total) * 100) : 0;
+
+        put(ws, r, 1, 1, '專案名稱', { bold: true, fill: 'FFF3F4F6', h: 'center', v: 'middle' });
+        put(ws, r, 2, N, projectInfo.name, { bold: true, size: 13, v: 'middle' });
+        ws.getRow(r).height = heightFor(lineCount(projectInfo.name, 80), 24); r++;
+        put(ws, r, 1, 1, '驗收日期', { bold: true, fill: 'FFF3F4F6', h: 'center', v: 'middle' });
+        put(ws, r, 2, 3, fmtDateCN(projectInfo.date), { v: 'middle' });
+        put(ws, r, 4, 4, '專案/監工', { bold: true, fill: 'FFF3F4F6', h: 'center', v: 'middle' });
+        put(ws, r, 5, N, projectInfo.inspector, { v: 'middle' });
+        ws.getRow(r).height = 22; r++;
+        put(ws, r, 1, 1, '驗收進度', { bold: true, fill: 'FFF3F4F6', h: 'center', v: 'middle' });
+        put(ws, r, 2, N, `${progress}%　（合格 ${pass + fixed} / ${total}　｜　待改善缺失 ${defect}）`, { v: 'middle' });
+        ws.getRow(r).height = 22; r++;
+        r = spacer(ws, r);
+
+        const cats = categories.filter(c => items.some(i => i.category === c));
+        for (let ci = 0; ci < cats.length; ci++) {
+            const cat = cats[ci];
+            if (ci > 0) ws.getRow(r - 1).addPageBreak();
+            put(ws, r, 1, N, `${cat} 驗收檢查表`, { bold: true, size: 12, fill: 'FFE5E7EB', v: 'middle' });
+            ws.getRow(r).height = 24; r++;
+            ['分類', '驗收內容', '狀態', '驗收時間', '備註 / 缺失', '覆驗時間', '照片'].forEach((t, i) =>
+                put(ws, r, i + 1, i + 1, t, { bold: true, fill: 'FFF3F4F6', h: 'center', v: 'middle' }));
+            ws.getRow(r).height = 20; r++;
+
+            for (const it of items.filter(i => i.category === cat)) {
+                const isPass = it.status === 'pass' || it.status === 'fixed';
+                const stStyle = it.status === 'defect' ? { bold: true, color: 'FFB91C1C', fill: 'FFFEE2E2' }
+                    : it.status === 'fixed' ? { bold: true, color: 'FF1E40AF', fill: 'FFEFF6FF' }
+                        : it.status === 'pass' ? { bold: true } : { color: 'FF6B7280' };
+                const timeTxt = fmtDT(it.inspectTime);
+                const reTxt = isPass ? '不須覆驗' : it.reinspectDate;
+                put(ws, r, 1, 1, it.subCategory, { bold: true });
+                put(ws, r, 2, 2, it.content);
+                put(ws, r, 3, 3, STATUS_LABEL[it.status], { ...stStyle, h: 'center', v: 'middle' });
+                put(ws, r, 4, 4, timeTxt, { h: 'center', v: 'middle', size: 9 });
+                put(ws, r, 5, 5, it.remark, it.status === 'defect' ? { color: 'FFB91C1C' } : {});
+                put(ws, r, 6, 6, reTxt, { h: 'center', v: 'middle', size: 9, color: isPass ? 'FF9CA3AF' : undefined });
+                put(ws, r, 7, 7, '', { h: 'center', v: 'middle' });
+                let n = Math.max(lineCount(it.subCategory, W[0]), lineCount(it.content, W[1]), lineCount(it.remark, W[4]), lineCount(timeTxt, W[3]));
+                let h = heightFor(n);
+                if (it.photoUrl) {
+                    const img = await prepareImage(it.photoUrl);
+                    if (img) {
+                        const s = Math.min(86 / img.w, 66 / img.h);
+                        const dw = Math.round(img.w * s), dh = Math.round(img.h * s);
+                        const id = wb.addImage({ base64: img.base64, extension: 'jpeg' });
+                        ws.addImage(id, { tl: { col: 6 + 0.06, row: r - 1 + 0.06 }, ext: { width: dw, height: dh }, editAs: 'oneCell' });
+                        h = Math.max(h, dh * 0.75 + 8);
+                    }
+                }
+                ws.getRow(r).height = h; r++;
+
+                const rcs = arr(it.rechecks);
+                if (rcs.length) {
+                    const RF = 'FFFEF2F2';
+                    ['復驗紀錄', '檢查內容', '結果', '復驗時間'].forEach((t, i) =>
+                        put(ws, r, i + 1, i + 1, t, { bold: true, size: 9, fill: RF, h: 'center', v: 'middle', color: 'FF991B1B' }));
+                    put(ws, r, 5, 7, '', { fill: RF });
+                    ws.getRow(r).height = 16; r++;
+                    rcs.forEach((rc, k) => {
+                        const resTxt = rc.result === 'pass' ? '合格' : rc.result === 'fail' ? '未合格' : '待復驗';
+                        const tt = fmtDT(rc.time);
+                        put(ws, r, 1, 1, `↳ 第${k + 1}次`, { fill: RF, h: 'center', size: 9 });
+                        put(ws, r, 2, 2, rc.content, { fill: RF });
+                        put(ws, r, 3, 3, resTxt, { fill: RF, h: 'center', v: 'middle', bold: true, color: rc.result === 'pass' ? 'FF166534' : rc.result === 'fail' ? 'FFB91C1C' : 'FF6B7280' });
+                        put(ws, r, 4, 4, tt, { fill: RF, h: 'center', v: 'middle', size: 9 });
+                        put(ws, r, 5, 7, '', { fill: RF });
+                        ws.getRow(r).height = heightFor(Math.max(lineCount(rc.content, W[1]), lineCount(tt, W[3])));
+                        r++;
+                    });
+                }
+            }
+            r = spacer(ws, r, 10);
+        }
+
+        r = spacer(ws, r, 14);
+        put(ws, r, 1, 3, '專案/監工作業簽認', { bold: true, h: 'center', fill: 'FFF3F4F6' });
+        put(ws, r, 4, 7, '設計總監/業主覆核', { bold: true, h: 'center', fill: 'FFF3F4F6' });
+        ws.getRow(r).height = 20; r++;
+        put(ws, r, 1, 3, '', {}); put(ws, r, 4, 7, '', {});
+        ws.getRow(r).height = 56;
+        return ws;
+    }
+
+    async function addCompletionSheet(wb, v) {
+        const W = [14, 28, 16, 16, 24];
+        const N = W.length;
+        const typeTxt = v.type === 'recheck' ? '覆驗' : '初驗';
+        const ws = wb.addWorksheet(uniqueSheetName(wb, `完工驗收-${v.label}`), sheetOpts());
+        ws.columns = W.map(width => ({ width }));
+        const HEAD = 'FFF3F4F6', BAND = 'FFE5E7EB';
+
+        let r = titleBlock(ws, 1, N, '工程完工驗收單');
+        put(ws, r, 1, N, `版本：${v.label === typeTxt ? typeTxt : `${v.label}（${typeTxt}）`}　驗收日期：${fmtDateCN(v.basic.inspectDate)}`, { noBorder: true, h: 'center', color: 'FF4B5563' });
+        ws.getRow(r).height = 20; r++;
+        r = spacer(ws, r);
+
+        const band = t => { put(ws, r, 1, N, t, { bold: true, size: 12, fill: BAND, v: 'middle' }); ws.getRow(r).height = 24; r++; };
+
+        // 一、工程基本資料
+        band('一、工程基本資料');
+        put(ws, r, 1, 1, '項目', { bold: true, fill: HEAD, h: 'center', v: 'middle' });
+        put(ws, r, 2, N, '填寫內容', { bold: true, fill: HEAD, h: 'center', v: 'middle' }); r++;
+        [['工程名稱', v.basic.name], ['工程地址', v.basic.address], ['業主姓名', v.basic.owner], ['承攬廠商', v.basic.contractor],
+        ['工程完工日期', fmtDateCN(v.basic.completeDate)], ['驗收日期', fmtDateCN(v.basic.inspectDate)]].forEach(([k, val]) => {
+            put(ws, r, 1, 1, k, { bold: true, h: 'center', v: 'middle' });
+            put(ws, r, 2, N, val, { v: 'middle' });
+            ws.getRow(r).height = heightFor(lineCount(val, 80), 22); r++;
+        });
+        r = spacer(ws, r);
+
+        // 二、工程驗收項目
+        band('二、工程驗收項目');
+        ['驗收類別', '驗收內容', '驗收時間', '結果', '備註'].forEach((t, i) => put(ws, r, i + 1, i + 1, t, { bold: true, fill: HEAD, h: 'center', v: 'middle' }));
+        ws.getRow(r).height = 20; r++;
+        v.checks.forEach(c => {
+            const resTxt = `${box(c.result === 'pass')}合格　${box(c.result === 'fail')}待改善`;
+            const tt = fmtDT(c.time);
+            put(ws, r, 1, 1, c.category, { bold: true, v: 'middle' });
+            put(ws, r, 2, 2, c.content, { v: 'middle' });
+            put(ws, r, 3, 3, tt, { h: 'center', v: 'middle', size: 9 });
+            put(ws, r, 4, 4, resTxt, { h: 'center', v: 'middle', bold: c.result !== 'pending', color: c.result === 'fail' ? 'FFB91C1C' : undefined });
+            put(ws, r, 5, 5, c.note, { v: 'middle' });
+            ws.getRow(r).height = heightFor(Math.max(lineCount(c.category, W[0]), lineCount(c.content, W[1]), lineCount(c.note, W[4]), lineCount(resTxt, W[3]), lineCount(tt, W[2])), 22);
+            r++;
+        });
+        r = spacer(ws, r);
+
+        // 三、驗收缺失及改善紀錄
+        band('三、驗收缺失及改善紀錄');
+        ['項次', '缺失位置及內容', '改善期限', '複驗日期', '複驗結果'].forEach((t, i) => put(ws, r, i + 1, i + 1, t, { bold: true, fill: HEAD, h: 'center', v: 'middle' }));
+        ws.getRow(r).height = 20; r++;
+        const defects = v.defects.length ? v.defects : [{}, {}, {}];
+        defects.forEach((d, i) => {
+            put(ws, r, 1, 1, i + 1, { h: 'center', v: 'middle' });
+            put(ws, r, 2, 2, d.content || '', { v: 'middle' });
+            put(ws, r, 3, 3, d.deadline || '', { h: 'center', v: 'middle', size: 9 });
+            put(ws, r, 4, 4, d.recheckDate || '', { h: 'center', v: 'middle', size: 9 });
+            put(ws, r, 5, 5, `${box(d.done === true)}完成`, { h: 'center', v: 'middle', bold: d.done === true });
+            ws.getRow(r).height = heightFor(lineCount(d.content || '', W[1]), 24); r++;
+        });
+        r = spacer(ws, r);
+
+        // 四、交屋文件及設備確認
+        band('四、交屋文件及設備確認');
+        v.handover.forEach(h => {
+            put(ws, r, 1, N, `${box(h.checked)}　${h.label}`, { v: 'middle' });
+            ws.getRow(r).height = heightFor(lineCount(h.label, 90), 22); r++;
+        });
+        r = spacer(ws, r);
+
+        // 五、驗收結論
+        band('五、驗收結論');
+        CONCLUSIONS.forEach(([k, label]) => {
+            put(ws, r, 1, N, `${box(v.conclusion === k)}　${label}`, { v: 'middle', bold: v.conclusion === k });
+            ws.getRow(r).height = 22; r++;
+        });
+        r = spacer(ws, r);
+
+        // 六、雙方簽認
+        band('六、雙方簽認');
+        put(ws, r, 1, 2, '業主簽名', { bold: true, fill: HEAD, h: 'center', v: 'middle' });
+        put(ws, r, 3, N, '承攬廠商簽名', { bold: true, fill: HEAD, h: 'center', v: 'middle' });
+        ws.getRow(r).height = 20; r++;
+        put(ws, r, 1, 2, v.signOwner, { h: 'center', v: 'bottom', size: 12 });
+        put(ws, r, 3, N, v.signContractor, { h: 'center', v: 'bottom', size: 12 });
+        ws.getRow(r).height = 58; r++;
+        put(ws, r, 1, 2, `日期：${v.signOwnerDate ? fmtDateCN(v.signOwnerDate) : ''}`, { v: 'middle' });
+        put(ws, r, 3, N, `日期：${v.signContractorDate ? fmtDateCN(v.signContractorDate) : ''}`, { v: 'middle' });
+        ws.getRow(r).height = 24;
+        return ws;
+    }
+
+    // scope: 'progress' 施工期間 | 'current' 當前完工版本 | 'all' 全部完工版本
+    async function buildWorkbook(ctx) {
+        const EJ = global.ExcelJS;
+        if (!EJ) throw new Error('Excel 元件尚未載入，請確認網路連線後重新整理頁面');
+        const wb = new EJ.Workbook();
+        wb.creator = 'INTOCANAAN DESIGN';
+        wb.created = new Date();
+        if (ctx.scope === 'progress') {
+            await addProgressSheet(wb, ctx);
+        } else {
+            const vs = arr(ctx.completion && ctx.completion.versions);
+            const list = ctx.scope === 'current' ? vs.filter(x => x.id === ctx.completion.activeId) : vs;
+            if (!list.length) throw new Error('目前沒有可匯出的完工驗收版本');
+            for (const v of list) await addCompletionSheet(wb, v);
+        }
+        return wb;
+    }
+
+    global.AcceptLib = {
+        isObj, arr, str, uid, todayLocal, nowLocal, splitDT, fmtDT, fmtDateCN, safeFileName, safeImg, escapeDriveQuery,
+        STATUS_KEYS, STATUS_LABEL, CONCLUSIONS, blankDefect,
+        makeVersion, makeRecheckFrom, defaultCompletion, normalizeProjectFile, buildWorkbook
+    };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+    </script>
+
+    <script type="text/babel">
+        const { useState, useEffect, useLayoutEffect, useMemo, useRef } = React;
+        const { splitDT, fmtDT, nowLocal, todayLocal, uid, safeFileName, escapeDriveQuery, CONCLUSIONS, blankDefect,
+                makeVersion, makeRecheckFrom, defaultCompletion, normalizeProjectFile, buildWorkbook } = window.AcceptLib;
+
+        // --- 🔴 設定您的 Google API Client ID ---
+        // 後續請至 Google Cloud Console 建立「OAuth 2.0 用戶端 ID（網頁應用程式）」，
+        // 並將下方 CLIENT_ID 改為您自己的 ID（格式：xxxx.apps.googleusercontent.com）。
+        // 注意：需在「已授權的 JavaScript 來源」加入實際網址（例如 https://您的網域），
+        //       Google 登入不支援直接以 file:// 開啟的檔案，請放在網站或本機伺服器（http://localhost）執行。
+        const CLIENT_ID = '481052743814-3u3vutlbv3mdhacu1gof1tc48to5s9r8.apps.googleusercontent.com';
+        const SCOPES = 'https://www.googleapis.com/auth/drive.file';
+
+        const Icons = {
+            Save: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>,
+            Folder: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 10v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V10"></path><path d="M22 10l-2.5-5.5A2 2 0 0 0 17.6 3H6.4a2 2 0 0 0-1.9 1.5L2 10"></path><path d="M2 10h20"></path></svg>,
+            FileDown: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>,
+            Plus: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>,
+            Trash: () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2 2h4a2 2 0 0 1 2 2v2"></path></svg>,
+            Check: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>,
+            X: () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>,
+            Camera: () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path><circle cx="12" cy="13" r="3"></circle></svg>,
+            Cloud: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>,
+            CloudUpload: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m16 16-4-4-4 4"/></svg>,
+            Library: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/></svg>,
+            Excel: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="3" y1="15" x2="21" y2="15"></line><line x1="9" y1="3" x2="9" y2="21"></line></svg>,
+            Loader: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="animate-spin"><line x1="12" y1="2" x2="12" y2="6"></line><line x1="12" y1="18" x2="12" y2="22"></line><line x1="4.93" y1="4.93" x2="7.76" y2="7.76"></line><line x1="16.24" y1="16.24" x2="19.07" y2="19.07"></line><line x1="2" y1="12" x2="6" y2="12"></line><line x1="18" y1="12" x2="22" y2="12"></line><line x1="4.93" y1="19.07" x2="7.76" y2="16.24"></line><line x1="16.24" y1="7.76" x2="19.07" y2="4.93"></line></svg>
+        };
+
+        const generateId = () => Math.random().toString(36).substr(2, 9);
+        const getToday = () => todayLocal(); // 本地時區日期
+
+        const DEFAULT_CATEGORIES = [
+            "進場前準備", "保護工程", "拆除工程", "放樣工程", "輕隔間工程", 
+            "水電工程", "空調工程", "泥作工程", "鋁窗工程", "木作工程", 
+            "油漆工程", "系統家具工程", "廚具設備工程", "燈具安裝", "衛浴玻璃", "清潔工程"
+        ];
+
+        const INITIAL_DATA = [
+            { cat: "進場前準備", sub: "行政申請", content: "室裝施工許可(如需)", note: "" },
+            { cat: "進場前準備", sub: "行政申請", content: "管委會施工申請與保證金繳納", note: "" },
+            { cat: "進場前準備", sub: "現場告示", content: "施工告示張貼", note: "" },
+            { cat: "進場前準備", sub: "圖面核對", content: "施工圖與現場一致性確認", note: "" },
+            { cat: "保護工程", sub: "公設保護", content: "公共區域保護(依管委會規定使用PP板+夾板)", note: "" },
+            { cat: "保護工程", sub: "門窗保護", content: "大門保護-門框門檻包覆", note: "" },
+            { cat: "保護工程", sub: "地坪保護", content: "原有保留地坪保護", note: "" },
+            { cat: "保護工程", sub: "隔離防護", content: "施工區與非施工區隔離", note: "" },
+            { cat: "拆除工程", sub: "範圍確認", content: "拆除範圍與圖面一致", note: "" },
+            { cat: "拆除工程", sub: "結構安全", content: "無破壞結構牆/樑柱", note: "" },
+            { cat: "拆除工程", sub: "面材清理", content: "地坪拆除面材無殘留(磁磚膨共需剔除)", note: "" },
+            { cat: "拆除工程", sub: "管線防護", content: "水電管線拆除外漏電線包覆絕緣", note: "" },
+            { cat: "拆除工程", sub: "廢棄物", content: "拆除垃圾清運完成", note: "" },
+            { cat: "放樣工程", sub: "尺寸覆核", content: "尺寸已與拆除後現場重新丈量比對", note: "隱蔽工程需重新確認" },
+            { cat: "放樣工程", sub: "基準線", content: "水平基準線(墨線)確認", note: "" },
+            { cat: "放樣工程", sub: "隔間放樣", content: "隔間放樣位置確認", note: "" },
+            { cat: "放樣工程", sub: "水電放樣", content: "水電放樣位置確認", note: "" },
+            { cat: "輕隔間工程", sub: "骨架結構", content: "骨架結構固定，間距約30-60cm", note: "" },
+            { cat: "輕隔間工程", sub: "牆面補強", content: "需吊掛物品區域加強補強(鐵板/木心板)", note: "單面封板待配線完成" },
+            { cat: "輕隔間工程", sub: "隔音處理", content: "隔音材料填充完整(單面雙層板材)", note: "" },
+            { cat: "輕隔間工程", sub: "板材接合", content: "板材接合預留2-3mm伸縮縫", note: "跨新舊牆需覆蓋板材防龜裂" },
+            { cat: "輕隔間工程", sub: "水電配合", content: "水電管線確認出線位置", note: "" },
+            { cat: "水電工程", sub: "插座開關", content: "插座開關位置水平確認", note: "" },
+            { cat: "水電工程", sub: "配管配線", content: "管槽配置確認", note: "" },
+            { cat: "水電工程", sub: "給排水", content: "給排水位置確認", note: "" },
+            { cat: "水電工程", sub: "給水測試", content: "給水水壓正常，無漏水", note: "" },
+            { cat: "水電工程", sub: "排水測試", content: "排水正常，無回流", note: "" },
+            { cat: "水電工程", sub: "配電盤", content: "配電盤符合設備需求與迴路標示", note: "" },
+            { cat: "水電工程", sub: "燈具迴路", content: "燈具與變壓器位置確認", note: "" },
+            { cat: "水電工程", sub: "隔音處理", content: "上層外露汙水管/排水管線隔音材料包覆", note: "" },
+            { cat: "水電工程", sub: "功能測試", content: "完工功能測試驗收", note: "" },
+            { cat: "空調工程", sub: "設備定位", content: "室內外機/開關安裝位置確認", note: "" },
+            { cat: "空調工程", sub: "冷媒配管", content: "配管無凹折壓扁，均需保溫包覆", note: "" },
+            { cat: "空調工程", sub: "排水", content: "排水正常無滲漏", note: "" },
+            { cat: "空調工程", sub: "試運轉", content: "試運轉至少30分鐘，冷媒無洩漏，溫控正常", note: "" },
+            { cat: "泥作工程", sub: "砌磚牆面", content: "砌磚牆面水平垂直，無晃動", note: "" },
+            { cat: "泥作工程", sub: "牆面粉光", content: "粉光平整無空鼓，不掉砂", note: "" },
+            { cat: "泥作工程", sub: "防水工程", content: "防水測試(蓄水高度3-5cm, 24-48hr無漏水)", note: "" },
+            { cat: "泥作工程", sub: "貼磚工程", content: "貼磚縫寬一致，填縫完整，無空鼓", note: "" },
+            { cat: "泥作工程", sub: "地坪排水", content: "地坪排水坡度順暢，無積水", note: "" },
+            { cat: "鋁窗工程", sub: "規格尺寸", content: "尺寸型式確認與圖面相符", note: "" },
+            { cat: "鋁窗工程", sub: "防水收邊", content: "接縫矽利康施作完整平順", note: "" },
+            { cat: "鋁窗工程", sub: "功能測試", content: "門鎖五金開關順暢無異音", note: "" },
+            { cat: "鋁窗工程", sub: "防水測試", content: "氣密與防水測試無滲漏", note: "" },
+            { cat: "木作工程", sub: "天花骨架", content: "天花板骨架固定間距約30cm", note: "" },
+            { cat: "木作工程", sub: "板材接合", content: "天花板材接合預留3mm伸縮縫", note: "縫隙需在骨料處" },
+            { cat: "木作工程", sub: "結構補強", content: "吊掛燈具或吊櫃位置需木心板加強", note: "" },
+            { cat: "木作工程", sub: "維修孔", content: "維修孔位置確認(空調維修孔做下掀式緩降)", note: "" },
+            { cat: "木作工程", sub: "燈具開孔", content: "燈具開孔位置避開骨料", note: "" },
+            { cat: "木作工程", sub: "門片五金", content: "五金開關與緩衝功能正常，木門具隔音效果", note: "" },
+            { cat: "木作工程", sub: "表面處理", content: "貼皮表面平整，無刮傷，收邊無殘膠", note: "" },
+            { cat: "油漆工程", sub: "前置作業", content: "保護工程確實，汙染須清除", note: "" },
+            { cat: "油漆工程", sub: "抗裂處理", content: "異材質接縫處需用抗裂網加強", note: "" },
+            { cat: "油漆工程", sub: "漆面檢視", content: "表面平整度、漆面均勻度(需側光檢查)", note: "" },
+            { cat: "油漆工程", sub: "瑕疵檢查", content: "不可流漆或有明顯刷痕", note: "" },
+            { cat: "系統家具工程", sub: "表面檢查", content: "表面平整無損傷", note: "" },
+            { cat: "系統家具工程", sub: "門片五金", content: "門片縫隙一致，開關與緩衝功能正常", note: "需避開水電設備干涉" },
+            { cat: "系統家具工程", sub: "收邊處理", content: "矽利康收邊與細節驗收完整", note: "" },
+            { cat: "廚具設備工程", sub: "水平垂直", content: "櫃體水平垂直，無晃動", note: "" },
+            { cat: "廚具設備工程", sub: "門片五金", content: "門片縫隙一致，開關與緩衝功能正常", note: "" },
+            { cat: "廚具設備工程", sub: "檯面檢查", content: "檯面平整無刮傷，矽利康收邊完整", note: "" },
+            { cat: "廚具設備工程", sub: "水電配合", content: "插座位置確認，給排水無漏水，設備運轉正常", note: "" },
+            { cat: "燈具安裝", sub: "位置控制", content: "燈具位置高度、開關控制確認", note: "不與管線衝突" },
+            { cat: "燈具安裝", sub: "光源檢查", content: "燈具無閃爍，線燈無波浪", note: "" },
+            { cat: "燈具安裝", sub: "系統測試", content: "調光系統、感應燈功能正常", note: "" },
+            { cat: "衛浴玻璃", sub: "設備安裝", content: "設備安裝水平垂直，矽利康收邊固定", note: "" },
+            { cat: "衛浴玻璃", sub: "給排水", content: "給排水設備管線無漏水，設備使用正常", note: "" },
+            { cat: "衛浴玻璃", sub: "玻璃安裝", content: "玻璃鏡面平整無刮傷，矽利康收邊平整", note: "" },
+            { cat: "衛浴玻璃", sub: "防水測試", content: "淋浴拉門膠條密合，防水測試無滲水", note: "" },
+            { cat: "清潔工程", sub: "空間清潔", content: "地面牆面天花板清潔，無殘膠", note: "" },
+            { cat: "清潔工程", sub: "窗戶清潔", content: "窗戶清潔無水痕、指紋、膠痕", note: "" },
+            { cat: "清潔工程", sub: "櫃體設備", content: "家具/系統櫃內外清潔，設備無水垢，保護膜清除", note: "" },
+            { cat: "清潔工程", sub: "復原作業", content: "施工保護清除驗收，廢棄物清運", note: "" }
+        ].map(item => ({
+            id: generateId(),
+            category: item.cat,
+            subCategory: item.sub,
+            content: item.content,
+            status: "pending", 
+            remark: item.note,
+            reinspectDate: "",
+            photoUrl: null,
+            inspectTime: "",
+            rechecks: []
+        }));
+
+        /* ================= 共用小元件（定義於 App 之外，避免重新掛載造成輸入框失焦） ================= */
+        function AutoTextarea({ value, onChange, className = '', placeholder, rows = 1, resizeKey }) {
+            const ref = useRef(null);
+            const fit = () => {
+                const el = ref.current;
+                if (!el) return;
+                if (el.offsetParent === null) { el.style.height = ''; return; } // 隱藏中（其他分頁）不量測
+                el.style.height = 'auto';
+                el.style.height = el.scrollHeight + 'px';
+            };
+            useLayoutEffect(() => { fit(); }, [value, resizeKey]);
+            return <textarea ref={ref} value={value} rows={rows} placeholder={placeholder} className={className} onChange={e => onChange(e.target.value)} />;
+        }
+
+        // 日期 + 時間（儲存為 "YYYY-MM-DDTHH:mm"），列印時以純文字顯示
+        function DateTimeField({ value, onChange, className = '' }) {
+            const [d, t] = splitDT(value);
+            const emit = (nd, nt) => onChange(nd || nt ? `${nd}T${nt}` : '');
+            const inp = "min-w-0 text-[11px] bg-transparent border-b border-transparent hover:border-gray-300 focus:border-gray-900 cursor-pointer";
+            return (
+                <div className={className}>
+                    <div className="no-print flex flex-col gap-0.5">
+                        <input type="date" value={d} onChange={e => emit(e.target.value, t)} className={inp} />
+                        <div className="flex items-center gap-1">
+                            <input type="time" value={t} onChange={e => emit(d, e.target.value)} className={inp} />
+                            <button type="button" onClick={() => onChange(nowLocal())} className="shrink-0 text-[10px] px-1 py-0.5 border border-gray-300 rounded text-gray-500 hover:bg-gray-100 hover:text-black" title="填入目前日期時間">現在</button>
+                        </div>
+                    </div>
+                    <span className="print-only text-center text-xs whitespace-pre-line">{fmtDT(value)}</span>
+                </div>
+            );
+        }
+
+        // □ / ☑ 勾選（不使用原生 checkbox，確保列印時也看得到）
+        function Glyph({ checked, label, onClick, className = '' }) {
+            return (
+                <button type="button" onClick={onClick} className={`inline-flex items-center gap-1 select-none text-sm hover:opacity-70 ${className}`}>
+                    <span className="text-base leading-none">{checked ? '☑' : '□'}</span>
+                    {label && <span>{label}</span>}
+                </button>
+            );
+        }
+
+        /* ================= 完工驗收頁面 ================= */
+        const BASIC_FIELDS = [
+            ['name', '工程名稱', 'text'], ['address', '工程地址', 'text'], ['owner', '業主姓名', 'text'],
+            ['contractor', '承攬廠商', 'text'], ['completeDate', '工程完工日期', 'date'], ['inspectDate', '驗收日期', 'date']
+        ];
+
+        function CompletionPage({ completion, setCompletion, projectInfo, showToast }) {
+            const { versions, activeId } = completion;
+            const v = versions.find(x => x.id === activeId) || null;
+
+            const update = (fn) => setCompletion(c => ({ ...c, versions: c.versions.map(x => x.id === c.activeId ? fn(x) : x) }));
+            const setField = (k, val) => update(x => ({ ...x, [k]: val }));
+            const setBasic = (k, val) => update(x => ({ ...x, basic: { ...x.basic, [k]: val } }));
+            const patchList = (list, id, patch) => update(x => ({ ...x, [list]: x[list].map(it => it.id === id ? { ...it, ...(typeof patch === 'function' ? patch(it) : patch) } : it) }));
+            const removeFrom = (list, id) => update(x => ({ ...x, [list]: x[list].filter(it => it.id !== id) }));
+            const addTo = (list, item) => update(x => ({ ...x, [list]: [...x[list], item] }));
+
+            const addInitial = () => {
+                const nv = makeVersion('initial', { name: projectInfo.name, existing: versions });
+                setCompletion(c => ({ versions: [...c.versions, nv], activeId: nv.id }));
+                showToast(`已建立「${nv.label}」版本`);
+            };
+            const addRecheck = () => {
+                if (!v) return showToast('請先建立初驗版本');
+                const nv = makeRecheckFrom(v, versions);
+                setCompletion(c => ({ versions: [...c.versions, nv], activeId: nv.id }));
+                showToast(`已由「${v.label}」建立「${nv.label}」，待改善項目已重設為未驗`);
+            };
+            const deleteVersion = () => {
+                if (!v) return;
+                if (!window.confirm(`確定要刪除「${v.label}」版本嗎？此動作無法復原。`)) return;
+                setCompletion(c => {
+                    const rest = c.versions.filter(x => x.id !== c.activeId);
+                    return { versions: rest, activeId: rest.length ? rest[rest.length - 1].id : '' };
+                });
+            };
+
+            const setCheckResult = (c, r) => patchList('checks', c.id, it => {
+                const next = it.result === r ? 'pending' : r;
+                return { result: next, time: next !== 'pending' && !it.time ? nowLocal() : it.time };
+            });
+            const toggleDefectDone = (d) => patchList('defects', d.id, it => ({ done: !it.done, recheckDate: !it.done && !it.recheckDate ? todayLocal() : it.recheckDate }));
+
+            const importFails = () => {
+                if (!v) return;
+                const exist = new Set(v.defects.map(d => d.content.trim()));
+                const add = v.checks.filter(c => c.result === 'fail')
+                    .map(c => ({ ...blankDefect(), content: `${c.category}：${c.note || c.content}` }))
+                    .filter(d => !exist.has(d.content.trim()));
+                if (!add.length) return showToast('沒有可帶入的新「待改善」項目');
+                update(x => ({ ...x, defects: [...x.defects.filter(d => d.content.trim() || d.deadline || d.recheckDate || d.done), ...add] }));
+                showToast(`已帶入 ${add.length} 筆待改善項目`);
+            };
+
+            const sourceLabel = v && v.fromId ? (versions.find(x => x.id === v.fromId) || {}).label : '';
+            const stat = v ? {
+                pass: v.checks.filter(c => c.result === 'pass').length,
+                fail: v.checks.filter(c => c.result === 'fail').length,
+                total: v.checks.length,
+                open: v.defects.filter(d => d.content.trim() && !d.done).length
+            } : null;
+
+            const th = "bg-gray-100 text-gray-700 font-bold text-xs px-2 py-2 text-center border-b border-gray-300";
+            const secTitle = "text-lg font-bold bg-gray-100 px-3 py-2 border border-gray-300 border-b-0";
+
+            return (
+                <div id="completion-content" className="bg-white p-2 md:p-6 rounded-xl shadow-sm border border-gray-200">
+                    {/* 版本列（不列印） */}
+                    <div className="no-print mb-6 pb-4 border-b border-gray-200">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-bold text-gray-400 tracking-widest uppercase mr-1">驗收版本</span>
+                            {versions.map(x => (
+                                <button key={x.id} onClick={() => setCompletion(c => ({ ...c, activeId: x.id }))}
+                                    className={`px-3 py-1.5 rounded-lg text-sm font-bold border transition ${x.id === activeId ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-300 hover:border-gray-900'}`}>
+                                    <span className={`text-[10px] mr-1 px-1 rounded ${x.type === 'initial' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'}`}>{x.type === 'initial' ? '初驗' : '覆驗'}</span>
+                                    {x.label}
+                                    <span className="ml-2 text-[11px] font-normal opacity-70">{x.basic.inspectDate}</span>
+                                </button>
+                            ))}
+                            <button onClick={addInitial} className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border border-dashed border-gray-400 text-gray-600 hover:bg-gray-100"><Icons.Plus /> 新增初驗</button>
+                            <button onClick={addRecheck} disabled={!v} className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border border-dashed border-amber-500 text-amber-700 hover:bg-amber-50 disabled:opacity-40"><Icons.Plus /> 由當前版本新增覆驗</button>
+                            <button onClick={deleteVersion} disabled={!v} className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold text-red-500 hover:bg-red-50 disabled:opacity-40 ml-auto"><Icons.Trash /> 刪除此版本</button>
+                        </div>
+                        {v && (
+                            <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-gray-500">
+                                <label className="flex items-center gap-2">版本名稱
+                                    <input type="text" value={v.label} onChange={e => setField('label', e.target.value)} className="w-28 border-b border-gray-300 focus:border-gray-900 font-bold text-gray-800 text-sm" />
+                                </label>
+                                <span>合格 <b className="text-gray-900">{stat.pass}</b> / {stat.total}</span>
+                                {stat.fail > 0 && <span className="text-red-500 font-bold">待改善 {stat.fail}</span>}
+                                {stat.open > 0 && <span className="text-red-500 font-bold">缺失尚未完成改善 {stat.open}</span>}
+                                {sourceLabel && <span className="text-amber-700">本版本複製自「{sourceLabel}」，前次待改善項目已重設為未驗，請逐項覆驗。</span>}
+                            </div>
+                        )}
+                    </div>
+
+                    {!v ? (
+                        <div className="text-center py-16 text-gray-400">
+                            <p className="mb-4">尚無完工驗收版本</p>
+                            <button onClick={addInitial} className="px-6 py-2 bg-gray-900 text-white rounded font-bold hover:bg-black">建立初驗</button>
+                        </div>
+                    ) : (
+                        <div>
+                            <div className="flex justify-between items-end border-b-2 border-gray-900 pb-4 mb-6">
+                                <div>
+                                    <div className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">INTOCANAAN DESIGN · Completion Inspection</div>
+                                    <h2 className="text-3xl font-bold text-gray-900">工程完工驗收單</h2>
+                                </div>
+                                <div className="text-right text-sm font-bold text-gray-700">
+                                    <span className={`px-2 py-1 rounded text-xs ${v.type === 'initial' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'}`}>{v.type === 'initial' ? '初驗' : '覆驗'}</span>
+                                    <span className="ml-2">{v.label}</span>
+                                </div>
+                            </div>
+
+                            {/* 一、工程基本資料 */}
+                            <section className="mb-8 avoid-break">
+                                <h3 className={secTitle}>一、工程基本資料</h3>
+                                <table className="w-full text-sm border border-gray-300">
+                                    <thead><tr><th className={`${th} w-[24%]`}>項目</th><th className={th}>填寫內容</th></tr></thead>
+                                    <tbody className="divide-y divide-gray-200">
+                                        {BASIC_FIELDS.map(([k, label, type]) => (
+                                            <tr key={k}>
+                                                <td className="px-3 py-2 font-bold text-center bg-gray-50 align-middle">{label}</td>
+                                                <td className="px-3 py-2">
+                                                    <input type={type} value={v.basic[k]} onChange={e => setBasic(k, e.target.value)} className="font-medium border-b border-transparent hover:border-gray-300 focus:border-gray-900" placeholder={type === 'text' ? '請輸入…' : ''} />
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </section>
+
+                            {/* 二、工程驗收項目 */}
+                            <section className="mb-8">
+                                <h3 className={secTitle}>二、工程驗收項目</h3>
+                                <table className="w-full text-sm border border-gray-300">
+                                    <thead><tr>
+                                        <th className={`${th} w-[14%]`}>驗收類別</th><th className={`${th} w-[28%]`}>驗收內容</th><th className={`${th} w-[14%]`}>驗收時間</th>
+                                        <th className={`${th} w-[18%]`}>結果</th><th className={`${th} w-[21%]`}>備註</th><th className={`${th} w-[5%] no-print action-column`}>操作</th>
+                                    </tr></thead>
+                                    <tbody className="divide-y divide-gray-200">
+                                        {v.checks.map(c => (
+                                            <tr key={c.id} className={c.result === 'fail' ? 'bg-red-50' : ''}>
+                                                <td className="px-2 py-2"><AutoTextarea value={c.category} onChange={val => patchList('checks', c.id, { category: val })} className="font-bold" /></td>
+                                                <td className="px-2 py-2"><AutoTextarea value={c.content} onChange={val => patchList('checks', c.id, { content: val })} /></td>
+                                                <td className="px-2 py-2 align-middle"><DateTimeField value={c.time} onChange={val => patchList('checks', c.id, { time: val })} /></td>
+                                                <td className="px-2 py-2 align-middle">
+                                                    <div className="flex flex-col gap-1">
+                                                        <Glyph checked={c.result === 'pass'} label="合格" onClick={() => setCheckResult(c, 'pass')} />
+                                                        <Glyph checked={c.result === 'fail'} label="待改善" onClick={() => setCheckResult(c, 'fail')} className={c.result === 'fail' ? 'text-red-600 font-bold' : ''} />
+                                                    </div>
+                                                </td>
+                                                <td className="px-2 py-2"><AutoTextarea value={c.note} onChange={val => patchList('checks', c.id, { note: val })} placeholder="備註…" className="text-gray-600" /></td>
+                                                <td className="px-1 py-2 align-middle text-center no-print action-column">
+                                                    <button onClick={() => removeFrom('checks', c.id)} className="text-gray-300 hover:text-red-500 p-1"><Icons.Trash /></button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                        <tr className="bg-gray-50 no-print action-column">
+                                            <td colSpan="6" className="px-4 py-3">
+                                                <button onClick={() => addTo('checks', { id: uid(), category: '', content: '', time: '', result: 'pending', note: '' })} className="flex items-center gap-1 text-gray-600 hover:text-black font-bold text-xs"><Icons.Plus /> 新增驗收項目</button>
+                                            </td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </section>
+
+                            {/* 三、驗收缺失及改善紀錄 */}
+                            <section className="mb-8 avoid-break">
+                                <h3 className={secTitle}>三、驗收缺失及改善紀錄</h3>
+                                <table className="w-full text-sm border border-gray-300">
+                                    <thead><tr>
+                                        <th className={`${th} w-[7%]`}>項次</th><th className={`${th} w-[39%]`}>缺失位置及內容</th><th className={`${th} w-[16%]`}>改善期限</th>
+                                        <th className={`${th} w-[16%]`}>複驗日期</th><th className={`${th} w-[17%]`}>複驗結果</th><th className={`${th} w-[5%] no-print action-column`}>操作</th>
+                                    </tr></thead>
+                                    <tbody className="divide-y divide-gray-200">
+                                        {v.defects.map((d, i) => (
+                                            <tr key={d.id} className={d.content.trim() && !d.done ? 'bg-red-50' : ''}>
+                                                <td className="px-2 py-2 text-center align-middle font-bold">{i + 1}</td>
+                                                <td className="px-2 py-2"><AutoTextarea value={d.content} onChange={val => patchList('defects', d.id, { content: val })} placeholder="缺失位置及內容…" rows={2} /></td>
+                                                <td className="px-2 py-2 align-middle"><input type="date" value={d.deadline} onChange={e => patchList('defects', d.id, { deadline: e.target.value })} className="text-xs text-center" /></td>
+                                                <td className="px-2 py-2 align-middle"><input type="date" value={d.recheckDate} onChange={e => patchList('defects', d.id, { recheckDate: e.target.value })} className="text-xs text-center" /></td>
+                                                <td className="px-2 py-2 align-middle text-center"><Glyph checked={d.done} label="完成" onClick={() => toggleDefectDone(d)} className={d.done ? 'text-blue-700 font-bold' : ''} /></td>
+                                                <td className="px-1 py-2 align-middle text-center no-print action-column">
+                                                    <button onClick={() => removeFrom('defects', d.id)} className="text-gray-300 hover:text-red-500 p-1"><Icons.Trash /></button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                        <tr className="bg-gray-50 no-print action-column">
+                                            <td colSpan="6" className="px-4 py-3">
+                                                <div className="flex flex-wrap gap-6">
+                                                    <button onClick={() => addTo('defects', blankDefect())} className="flex items-center gap-1 text-gray-600 hover:text-black font-bold text-xs"><Icons.Plus /> 新增缺失紀錄</button>
+                                                    <button onClick={importFails} className="flex items-center gap-1 text-red-600 hover:text-red-800 font-bold text-xs">↓ 帶入「待改善」驗收項目</button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </section>
+
+                            {/* 四、交屋文件及設備確認 */}
+                            <section className="mb-8 avoid-break">
+                                <h3 className={secTitle}>四、交屋文件及設備確認</h3>
+                                <div className="border border-gray-300 p-3 space-y-1">
+                                    {v.handover.map(h => (
+                                        <div key={h.id} className="flex items-center gap-2">
+                                            <Glyph checked={h.checked} onClick={() => patchList('handover', h.id, { checked: !h.checked })} />
+                                            <input type="text" value={h.label} onChange={e => patchList('handover', h.id, { label: e.target.value })} className="text-sm border-b border-transparent hover:border-gray-300 focus:border-gray-900" />
+                                            <button onClick={() => removeFrom('handover', h.id)} className="no-print text-gray-300 hover:text-red-500 p-1 shrink-0"><Icons.Trash /></button>
+                                        </div>
+                                    ))}
+                                    <button onClick={() => addTo('handover', { id: uid(), label: '', checked: false })} className="no-print flex items-center gap-1 text-gray-600 hover:text-black font-bold text-xs pt-2"><Icons.Plus /> 新增確認項目</button>
+                                </div>
+                            </section>
+
+                            {/* 五、驗收結論 */}
+                            <section className="mb-8 avoid-break">
+                                <h3 className={secTitle}>五、驗收結論</h3>
+                                <div className="border border-gray-300 p-3 space-y-2">
+                                    {CONCLUSIONS.map(([k, label]) => (
+                                        <div key={k}><Glyph checked={v.conclusion === k} label={label} onClick={() => setField('conclusion', v.conclusion === k ? '' : k)} className={v.conclusion === k ? 'font-bold' : ''} /></div>
+                                    ))}
+                                </div>
+                            </section>
+
+                            {/* 六、雙方簽認 */}
+                            <section className="mb-4 avoid-break">
+                                <h3 className={secTitle}>六、雙方簽認</h3>
+                                <table className="w-full text-sm border border-gray-300">
+                                    <thead><tr><th className={`${th} w-1/2`}>業主簽名</th><th className={`${th} w-1/2`}>承攬廠商簽名</th></tr></thead>
+                                    <tbody className="divide-y divide-gray-200">
+                                        <tr>
+                                            <td className="px-3 py-2 h-24 align-bottom border-r border-gray-300"><input type="text" value={v.signOwner} onChange={e => setField('signOwner', e.target.value)} placeholder="簽名 / 姓名" className="text-center text-base" /></td>
+                                            <td className="px-3 py-2 h-24 align-bottom"><input type="text" value={v.signContractor} onChange={e => setField('signContractor', e.target.value)} placeholder="簽名 / 姓名" className="text-center text-base" /></td>
+                                        </tr>
+                                        <tr>
+                                            <td className="px-3 py-2 border-r border-gray-300"><div className="flex items-center gap-2"><span className="font-bold shrink-0">日期：</span><input type="date" value={v.signOwnerDate} onChange={e => setField('signOwnerDate', e.target.value)} /></div></td>
+                                            <td className="px-3 py-2"><div className="flex items-center gap-2"><span className="font-bold shrink-0">日期：</span><input type="date" value={v.signContractorDate} onChange={e => setField('signContractorDate', e.target.value)} /></div></td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </section>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        function App() {
+            const [projectInfo, setProjectInfo] = useState({
+                name: "信義區指標住宅裝修案",
+                date: getToday(),
+                inspector: "專案經理",
+                designer: "設計部"
+            });
+
+            const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
+            const [items, setItems] = useState(INITIAL_DATA);
+            const [activeTab, setActiveTab] = useState(DEFAULT_CATEGORIES[0]);
+            const [toastMessage, setToastMessage] = useState(null);
+            const [page, setPage] = useState('progress'); // 'progress' 施工期間驗收 | 'completion' 完工驗收
+            const [completion, setCompletion] = useState(() => defaultCompletion(projectInfo.name));
+            const [isExporting, setIsExporting] = useState(false);
+            const fileInputRef = useRef(null);
+
+            // Google Drive State
+            const [tokenClient, setTokenClient] = useState(null);
+            const [googleAccessToken, setGoogleAccessToken] = useState(null);
+            const [isUploading, setIsUploading] = useState(false);
+            const [isModalOpen, setIsModalOpen] = useState(false);
+            const [cloudFiles, setCloudFiles] = useState([]);
+            const [isFetchingFiles, setIsFetchingFiles] = useState(false);
+
+            useEffect(() => {
+                let isMounted = true;
+                const initGIS = () => {
+                    if (window.google && window.google.accounts && isMounted) {
+                        const client = window.google.accounts.oauth2.initTokenClient({
+                            client_id: CLIENT_ID,
+                            scope: SCOPES,
+                            callback: (tokenResponse) => {
+                                if (tokenResponse && tokenResponse.access_token) {
+                                    setGoogleAccessToken(tokenResponse.access_token);
+                                }
+                            },
+                            error_callback: (err) => console.error("GIS Error:", err)
+                        });
+                        setTokenClient(client);
+                    }
+                };
+                
+                if (window.google && window.google.accounts) initGIS();
+                else {
+                    const googleScript = document.getElementById('google-gsi-client');
+                    if (googleScript) googleScript.addEventListener('load', initGIS);
+                }
+                return () => { isMounted = false; };
+            }, []);
+
+            const showToast = (msg) => {
+                setToastMessage(msg);
+                setTimeout(() => setToastMessage(null), 3000);
+            };
+
+            const handleGoogleAuth = () => {
+                if (CLIENT_ID.includes('您的_CLIENT_ID')) {
+                    showToast("請先在程式碼中填寫您的 Google API Client ID！");
+                    return;
+                }
+                if (!tokenClient) return showToast('Google SDK 尚未載入完成。');
+                tokenClient.requestAccessToken();
+            };
+
+            const handleSaveToDrive = async () => {
+                if (!googleAccessToken) return handleGoogleAuth();
+                if (!projectInfo.name.trim()) return showToast("請填寫「專案名稱」！");
+
+                setIsUploading(true);
+                const fileName = `${projectInfo.name}_IntocanaanAcceptance.json`;
+                const fileContent = JSON.stringify({ projectInfo, categories, items, completion }, null, 2);
+
+                try {
+                    const searchQ = `name='${escapeDriveQuery(fileName)}' and trashed=false`;
+                    const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(searchQ)}&fields=${encodeURIComponent('files(id,name)')}`, {
+                        headers: { Authorization: `Bearer ${googleAccessToken}` }
+                    });
+                    if (!searchRes.ok) throw new Error("搜尋失敗");
+                    const searchData = await searchRes.json();
+                    
+                    const form = new FormData();
+                    form.append('metadata', new Blob([JSON.stringify({ name: fileName, mimeType: 'application/json' })], { type: 'application/json' }));
+                    form.append('file', new Blob([fileContent], { type: 'application/json' }));
+
+                    let uploadUrl = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
+                    let method = 'POST'; 
+                    if (searchData.files && searchData.files.length > 0) {
+                        uploadUrl = `https://www.googleapis.com/upload/drive/v3/files/${searchData.files[0].id}?uploadType=multipart`;
+                        method = 'PATCH';
+                    }
+
+                    const res = await fetch(uploadUrl, { method, headers: { Authorization: `Bearer ${googleAccessToken}` }, body: form });
+                    if (res.ok) {
+                        showToast("✅ 成功儲存驗收紀錄至 Google 雲端硬碟！");
+                    } else throw new Error("上傳失敗");
+                } catch (error) {
+                    console.error("Drive Error:", error);
+                    showToast("儲存失敗，請確認網路或重新授權。");
+                } finally { setIsUploading(false); }
+            };
+
+            const fetchDriveFiles = async () => {
+                setIsFetchingFiles(true);
+                try {
+                    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent("name contains '_IntocanaanAcceptance.json' and trashed=false")}&fields=${encodeURIComponent('files(id,name,modifiedTime)')}&orderBy=${encodeURIComponent('modifiedTime desc')}`, {
+                        headers: { Authorization: `Bearer ${googleAccessToken}` }
+                    });
+                    const data = await res.json();
+                    setCloudFiles(data.files || []);
+                } catch (error) {
+                    showToast("讀取失敗，可能是授權過期。");
+                } finally { setIsFetchingFiles(false); }
+            };
+
+            const openCloudModal = () => {
+                setIsModalOpen(true);
+                if (googleAccessToken) fetchDriveFiles();
+            };
+
+            const loadDriveFile = async (fileId) => {
+                try {
+                    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, { headers: { Authorization: `Bearer ${googleAccessToken}` } });
+                    if (!res.ok) throw new Error("下載失敗");
+                    const parsed = await res.json();
+                    if (!applyLoadedData(parsed)) return showToast("檔案格式錯誤！");
+                    setIsModalOpen(false);
+                    showToast("✅ 驗收紀錄載入成功！");
+                } catch (error) { showToast("載入失敗。"); }
+            };
+
+            const STATUS_MAP = {
+                'pending': { label: '未驗收', class: 'bg-gray-100 text-gray-600 border-gray-300' },
+                'pass': { label: '合格', class: 'bg-gray-900 text-white border-gray-900 shadow-sm' },
+                'defect': { label: '缺失', class: 'bg-red-500 text-white border-red-600 shadow-sm font-bold' },
+                'fixed': { label: '已改善', class: 'bg-blue-50 text-blue-800 border-blue-400 font-bold border-2' }
+            };
+
+            // 套用載入的資料（本機匯入 / 雲端載入共用）：驗證後才寫入；舊版檔案（無 completion）自動相容
+            const applyLoadedData = (parsed) => {
+                const data = normalizeProjectFile(parsed);
+                if (!data) return false;
+                const nextName = (data.projectInfo && data.projectInfo.name) || projectInfo.name;
+                if (data.projectInfo) setProjectInfo(prev => ({ ...prev, ...data.projectInfo }));
+                if (data.categories) {
+                    setCategories(data.categories);
+                    setActiveTab(prev => data.categories.includes(prev) ? prev : (data.categories[0] || ''));
+                }
+                if (data.items) setItems(data.items);
+                setCompletion(data.completion || defaultCompletion(nextName));
+                return true;
+            };
+
+            const handleFieldChange = (id, field, value) => {
+                setItems(prev => prev.map(item => item.id === id ? { ...item, [field]: value } : item));
+            };
+
+            // 變更狀態：首次判定時自動帶入驗收時間（可手動修改）
+            const handleStatusChange = (id, status) => {
+                setItems(prev => prev.map(item => item.id === id
+                    ? { ...item, status, inspectTime: status !== 'pending' && !item.inspectTime ? nowLocal() : item.inspectTime }
+                    : item));
+            };
+
+            // 復驗紀錄：最後一筆合格 → 項目自動轉為「已改善」；最後一筆未合格/待驗 → 回到「缺失」
+            const deriveStatus = (item, rechecks) => {
+                if (item.status !== 'defect' && item.status !== 'fixed') return item.status;
+                if (!rechecks.length) return item.status;
+                return rechecks[rechecks.length - 1].result === 'pass' ? 'fixed' : 'defect';
+            };
+            const updateRechecks = (id, fn) => setItems(prev => prev.map(item => {
+                if (item.id !== id) return item;
+                const rechecks = fn(item.rechecks || []);
+                return { ...item, rechecks, status: deriveStatus(item, rechecks) };
+            }));
+            const handleAddRecheck = (id) => updateRechecks(id, list => [...list, { id: generateId(), time: nowLocal(), content: '', result: 'pending' }]);
+            const handleRecheckChange = (id, rid, patch) => updateRechecks(id, list => list.map(r => r.id === rid ? { ...r, ...patch } : r));
+            const handleRemoveRecheck = (id, rid) => updateRechecks(id, list => list.filter(r => r.id !== rid));
+
+            const handlePhotoUpload = (id, event) => {
+                const file = event.target.files[0];
+                if (file) {
+                    const reader = new FileReader();
+                    reader.onload = (e) => {
+                        handleFieldChange(id, 'photoUrl', e.target.result);
+                    };
+                    reader.readAsDataURL(file);
+                }
+                event.target.value = null;
+            };
+
+            const removePhoto = (id) => handleFieldChange(id, 'photoUrl', null);
+
+            const handleAddItem = () => {
+                setItems([...items, {
+                    id: generateId(),
+                    category: activeTab,
+                    subCategory: "新增分類",
+                    content: "請輸入驗收項目...",
+                    status: "pending",
+                    remark: "",
+                    reinspectDate: "",
+                    photoUrl: null,
+                    inspectTime: "",
+                    rechecks: []
+                }]);
+            };
+
+            const handleRemoveItem = (id) => {
+                setItems(items.filter(item => item.id !== id));
+            };
+            
+            const handleAddCategory = () => {
+                const newCat = window.prompt("請輸入新的工程大項名稱：");
+                if (newCat && newCat.trim() !== "") {
+                    const cleanedName = newCat.trim();
+                    if (!categories.includes(cleanedName)) {
+                        setCategories([...categories, cleanedName]);
+                    }
+                    setActiveTab(cleanedName);
+                }
+            };
+
+            const handleExportJSON = () => {
+                const data = JSON.stringify({ projectInfo, categories, items, completion }, null, 2);
+                const blob = new Blob(["\uFEFF" + data], { type: "application/json;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${safeFileName(projectInfo.name)}_驗收紀錄.json`;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            };
+
+            const handleImportJSON = (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    try {
+                        const parsed = JSON.parse(event.target.result);
+                        if (!applyLoadedData(parsed)) return showToast("檔案格式錯誤！");
+                        showToast("✅ 驗收紀錄載入成功！");
+                    } catch (err) { showToast("檔案格式錯誤！"); }
+                };
+                reader.readAsText(file);
+                e.target.value = null;
+            };
+
+            // 瀏覽器原生列印機制 (支援當前分頁 / 完整報告)
+            const handleNativePrint = (mode) => {
+                window.scrollTo(0, 0);
+                if (mode === 'current') {
+                    document.body.classList.add('print-mode-current');
+                    document.body.classList.remove('print-mode-all');
+                } else {
+                    document.body.classList.add('print-mode-all');
+                    document.body.classList.remove('print-mode-current');
+                }
+
+                setTimeout(() => {
+                    window.print();
+                    document.body.classList.remove('print-mode-current');
+                    document.body.classList.remove('print-mode-all');
+                }, 200);
+            };
+
+            const handlePrintCompletion = () => {
+                window.scrollTo(0, 0);
+                setTimeout(() => window.print(), 200);
+            };
+
+            // 匯出 Excel（A4 直式、符合 PDF 列印版面；可直接用 Excel 另存 PDF）
+            const handleExportExcel = async (scope) => {
+                if (isExporting) return;
+                setIsExporting(true);
+                try {
+                    const wb = await buildWorkbook({ projectInfo, categories, items, completion, scope });
+                    const buf = await wb.xlsx.writeBuffer();
+                    const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    const tag = scope === 'progress' ? '施工期間驗收單' : (scope === 'current' ? '完工驗收單' : '完工驗收單_全部版本');
+                    a.href = url;
+                    a.download = `${safeFileName(projectInfo.name)}_${tag}_${getToday()}.xlsx`;
+                    a.click();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    showToast("✅ Excel 匯出完成！");
+                } catch (err) {
+                    console.error("Excel export error:", err);
+                    showToast("匯出失敗：" + (err && err.message ? err.message : "未知錯誤"));
+                } finally { setIsExporting(false); }
+            };
+
+            const stats = useMemo(() => {
+                const total = items.length;
+                const pass = items.filter(i => i.status === 'pass').length;
+                const defect = items.filter(i => i.status === 'defect').length;
+                const fixed = items.filter(i => i.status === 'fixed').length;
+                const progress = total === 0 ? 0 : Math.round(((pass + fixed) / total) * 100);
+                return { total, pass, defect, fixed, progress };
+            }, [items]);
+            
+            const activePrintCategories = categories.filter(cat => items.some(i => i.category === cat));
+
+            return (
+                <div className="min-h-screen p-4 md:p-8 max-w-[1200px] mx-auto print-container relative">
+                    
+                    {toastMessage && (
+                        <div className="no-print fixed top-4 left-1/2 transform -translate-x-1/2 bg-gray-900 text-white px-6 py-3 rounded-full shadow-2xl z-50 transition-opacity text-sm font-bold flex items-center gap-2">
+                            <Icons.Check /> {toastMessage}
+                        </div>
+                    )}
+
+                    {isModalOpen && (
+                        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm transition-opacity no-print">
+                            <div className="bg-white p-8 max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl rounded-xl border border-gray-200">
+                                <div className="flex justify-between items-center mb-6 border-b pb-4">
+                                    <div>
+                                        <h2 className="text-xl font-bold uppercase tracking-widest text-gray-900 flex items-center gap-2">
+                                            <Icons.Library /> 雲端驗收紀錄庫
+                                        </h2>
+                                    </div>
+                                    <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-900"><Icons.X /></button>
+                                </div>
+                                <div className="flex-1 overflow-y-auto space-y-3 pr-2">
+                                    {!googleAccessToken ? (
+                                        <div className="text-center py-10"><button onClick={handleGoogleAuth} className="px-6 py-2 bg-black text-white rounded shadow hover:bg-gray-800 font-bold tracking-wider">點擊授權存取 Google Drive</button></div>
+                                    ) : isFetchingFiles ? (
+                                        <div className="text-center py-10 text-gray-400 flex flex-col items-center"><Icons.Loader /> <span className="mt-2">讀取中...</span></div>
+                                    ) : cloudFiles.length === 0 ? (
+                                        <div className="text-center py-10 text-gray-400">目前沒有儲存的驗收紀錄</div>
+                                    ) : (
+                                        cloudFiles.map(file => (
+                                            <div key={file.id} className="flex items-center justify-between p-4 border border-gray-200 hover:border-black rounded-lg transition-colors bg-gray-50">
+                                                <div className="flex-1 cursor-pointer" onClick={() => loadDriveFile(file.id)}>
+                                                    <h3 className="font-bold text-gray-900 text-lg mb-1">{file.name.replace('_IntocanaanAcceptance.json', '')}</h3>
+                                                    <p className="text-xs text-gray-500">最後更新：{new Date(file.modifiedTime).toLocaleString('zh-TW')}</p>
+                                                </div>
+                                                <button onClick={() => loadDriveFile(file.id)} className="px-4 py-2 bg-black text-white text-xs tracking-widest font-bold hover:bg-gray-800 rounded">載入</button>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="no-print mb-8">
+                        <header className="text-center pt-4 pb-4 relative">
+                            <h1 className="text-3xl tracking-[0.2em] font-light text-gray-900 uppercase">INTOCANAAN DESIGN</h1>
+                            <div className="w-12 h-[1px] bg-black mx-auto mt-4 mb-2"></div>
+                            <p className="text-gray-500 text-sm tracking-[0.2em] uppercase">Engineering Acceptance System</p>
+                            
+                            <div className="absolute top-4 right-0 flex gap-3">
+                                <div className="flex items-center gap-2 px-3 py-1 bg-white rounded-full text-xs font-medium border border-gray-200 shadow-sm">
+                                    <Icons.Cloud />
+                                    <span className={`${googleAccessToken ? 'text-green-600 font-bold' : 'text-gray-500'} tracking-wider`}>{googleAccessToken ? '雲端已連線' : '未連線'}</span>
+                                </div>
+                                {!googleAccessToken && (
+                                    <button onClick={handleGoogleAuth} className="px-4 py-1 bg-gray-100 border border-gray-200 text-gray-700 rounded-full text-xs hover:bg-gray-200 transition shadow-sm font-bold">
+                                        Google 授權登入
+                                    </button>
+                                )}
+                            </div>
+                        </header>
+
+                        <div className="flex flex-wrap justify-end gap-2 mt-4">
+                            <div className="flex bg-white p-1 rounded-lg gap-1 border border-gray-200 shadow-sm">
+                                <input type="file" ref={fileInputRef} onChange={handleImportJSON} className="hidden" accept=".json" />
+                                <button onClick={() => fileInputRef.current.click()} className="flex items-center gap-2 px-4 py-1.5 text-gray-700 hover:bg-gray-100 text-sm font-medium transition rounded"><Icons.Folder /> 載入本機</button>
+                                <button onClick={handleExportJSON} className="flex items-center gap-2 px-4 py-1.5 text-gray-700 hover:bg-gray-100 text-sm font-medium transition rounded"><Icons.Save /> 本機存檔</button>
+                            </div>
+                            
+                            <div className="flex bg-gray-900 p-1 rounded-lg gap-1 shadow-sm mx-2">
+                                <button onClick={handleSaveToDrive} disabled={isUploading} className="flex items-center gap-2 px-4 py-1.5 hover:bg-gray-700 text-white text-sm font-medium transition rounded disabled:opacity-50">
+                                    {isUploading ? <Icons.Loader /> : <Icons.CloudUpload />} 儲存雲端
+                                </button>
+                                <button onClick={openCloudModal} className="flex items-center gap-2 px-4 py-1.5 hover:bg-gray-700 text-white text-sm font-medium transition rounded border-l border-gray-700"><Icons.Library /> 雲端紀錄庫</button>
+                            </div>
+
+                            {page === 'progress' ? (
+                                <>
+                                    <button onClick={() => handleExportExcel('progress')} disabled={isExporting} className="flex items-center gap-2 px-4 py-2 bg-green-700 text-white hover:bg-green-800 text-sm font-bold transition rounded shadow-sm disabled:opacity-50">{isExporting ? <Icons.Loader /> : <Icons.Excel />} 匯出 Excel</button>
+                                <button onClick={() => handleNativePrint('current')} className="flex items-center gap-2 px-4 py-2 bg-gray-600 text-white hover:bg-gray-700 text-sm font-bold transition rounded shadow-sm"><Icons.FileDown /> 列印當前分頁</button>
+                                <button onClick={() => handleNativePrint('all')} className="flex items-center gap-2 px-4 py-2 bg-gray-900 text-white hover:bg-black text-sm font-bold transition rounded shadow-sm"><Icons.FileDown /> 列印完整報告</button>
+                                </>
+                            ) : (
+                                <>
+                                    <button onClick={() => handleExportExcel('current')} disabled={isExporting} className="flex items-center gap-2 px-4 py-2 bg-green-700 text-white hover:bg-green-800 text-sm font-bold transition rounded shadow-sm disabled:opacity-50">{isExporting ? <Icons.Loader /> : <Icons.Excel />} 匯出 Excel（當前版本）</button>
+                                    <button onClick={() => handleExportExcel('all')} disabled={isExporting} className="flex items-center gap-2 px-4 py-2 bg-green-900 text-white hover:bg-green-950 text-sm font-bold transition rounded shadow-sm disabled:opacity-50"><Icons.Excel /> 匯出 Excel（全部版本）</button>
+                                    <button onClick={handlePrintCompletion} className="flex items-center gap-2 px-4 py-2 bg-gray-900 text-white hover:bg-black text-sm font-bold transition rounded shadow-sm"><Icons.FileDown /> 列印完工驗收單</button>
+                                </>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="no-print flex gap-2 mb-4 border-b border-gray-200">
+                        {[['progress', '施工期間驗收'], ['completion', '完工驗收']].map(([k, label]) => (
+                            <button key={k} onClick={() => setPage(k)}
+                                className={`px-6 py-2.5 text-sm font-bold rounded-t-lg border-b-2 transition-colors ${page === k ? 'border-gray-900 text-white bg-gray-900' : 'border-transparent text-gray-500 hover:bg-gray-100 hover:text-gray-900'}`}>
+                                {label}
+                            </button>
+                        ))}
+                    </div>
+
+                    {page === 'progress' && (
+                    <div id="pdf-content" className="bg-white p-2 md:p-6 rounded-xl shadow-sm border border-gray-200">
+                        
+                        <div className="flex flex-col md:flex-row justify-between items-end border-b-2 border-gray-900 pb-4 mb-6">
+                            <div className="w-full md:w-2/3">
+                                <label className="text-xs font-bold text-gray-400 uppercase tracking-widest block mb-1">Project Name</label>
+                                <input 
+                                    type="text" 
+                                    value={projectInfo.name} 
+                                    onChange={e => setProjectInfo({...projectInfo, name: e.target.value})} 
+                                    className="project-name-input text-3xl md:text-4xl font-bold w-full outline-none border-b border-transparent hover:border-gray-200 focus:border-gray-900 transition-colors py-1 text-gray-900" 
+                                    placeholder="專案名稱" 
+                                />
+                                <div className="flex flex-wrap gap-4 mt-4 text-sm text-gray-600">
+                                    <div className="flex items-center gap-2">
+                                        <span className="font-bold bg-gray-100 px-2 py-1 rounded text-xs">驗收日期</span>
+                                        <input type="date" value={projectInfo.date} onChange={e => setProjectInfo({...projectInfo, date: e.target.value})} className="outline-none border-b border-transparent hover:border-gray-300 focus:border-gray-900 bg-transparent text-sm cursor-pointer font-bold text-gray-800 w-32" />
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <span className="font-bold bg-gray-100 px-2 py-1 rounded text-xs">專案/監工</span>
+                                        <input type="text" value={projectInfo.inspector} onChange={e => setProjectInfo({...projectInfo, inspector: e.target.value})} className="w-24 outline-none border-b border-transparent hover:border-gray-300 focus:border-gray-900 bg-transparent font-bold text-gray-800" />
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <div className="w-full md:w-1/3 text-right mt-6 md:mt-0">
+                                <div className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-2">Acceptance Progress</div>
+                                <div className="flex items-center justify-end gap-4">
+                                    <div className="flex flex-col items-end text-xs text-gray-500">
+                                        <span>合格: <b className="text-gray-900">{stats.pass + stats.fixed}</b> / {stats.total}</span>
+                                        {stats.defect > 0 && <span className="text-red-500 font-bold animate-pulse">待改善缺失: {stats.defect}</span>}
+                                    </div>
+                                    <div className="text-3xl font-black text-gray-900">{stats.progress}%</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-y-3 gap-x-2 pb-2 mb-6 border-b border-gray-200 no-print">
+                            {categories.map(category => {
+                                const catItems = items.filter(i => i.category === category);
+                                const hasDefect = catItems.some(i => i.status === 'defect');
+                                const isDone = catItems.length > 0 && catItems.every(i => i.status === 'pass' || i.status === 'fixed');
+                                
+                                return (
+                                    <button
+                                        key={category}
+                                        onClick={() => setActiveTab(category)}
+                                        className={`relative whitespace-nowrap px-4 py-2 rounded-t-lg text-sm font-bold transition-colors border-b-2 
+                                            ${activeTab === category ? 'border-gray-900 text-gray-900 bg-gray-100' : 'border-transparent text-gray-400 hover:bg-gray-50 hover:text-gray-700'}
+                                            ${hasDefect ? 'text-red-600' : ''}`}
+                                    >
+                                        {category}
+                                        {hasDefect && <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full"></span>}
+                                        {isDone && <span className="absolute top-1 right-1 text-green-500"><Icons.Check /></span>}
+                                    </button>
+                                );
+                            })}
+                            <button onClick={handleAddCategory} className="flex-shrink-0 p-1.5 ml-2 text-gray-400 hover:text-gray-900 hover:bg-gray-200 rounded-full transition bg-gray-50 border border-gray-200" title="新增工程大項">
+                                <Icons.Plus />
+                            </button>
+                        </div>
+
+                        <div className="space-y-8">
+                            {categories.map(category => {
+                                const categoryItems = items.filter(i => i.category === category);
+                                const isVisibleInWeb = activeTab === category;
+                                const isCurrentTab = activeTab === category;
+                                const isVisibleInPrint = categoryItems.length > 0;
+                                
+                                if (!isVisibleInWeb && !isVisibleInPrint) return null;
+                                
+                                const printIndex = activePrintCategories.indexOf(category);
+
+                                return (
+                                    <div key={`table-${category}`} className={`print-category-block ${isVisibleInWeb ? 'block' : 'hidden print-only'} ${isCurrentTab ? 'print-current-tab' : ''} ${printIndex > 0 ? 'print-page-break' : ''}`}>
+                                        
+                                        <h2 className="hidden print-only text-lg font-bold bg-gray-100 p-2 border border-gray-300 mb-0">{category} 驗收檢查表</h2>
+                                        
+                                        <div className="border border-gray-300 rounded-lg shadow-sm">
+                                            <table className="w-full text-sm text-left align-top">
+                                                <thead className="bg-gray-100 text-gray-700 font-bold border-b border-gray-300 uppercase text-xs tracking-wider">
+                                                    <tr>
+                                                        <th className="px-2 py-3 w-[10%]">分類</th>
+                                                        <th className="px-2 py-3 w-[24%]">驗收內容</th>
+                                                        <th className="px-1 py-3 text-center w-[9%]">狀態</th>
+                                                        <th className="px-1 py-3 text-center w-[13%]">驗收時間</th>
+                                                        <th className="px-2 py-3 w-[19%]">備註 / 缺失</th>
+                                                        <th className="px-1 py-3 text-center w-[11%]">覆驗時間</th>
+                                                        <th className="px-2 py-3 text-center w-[10%]">照片</th>
+                                                        <th className="px-1 py-3 text-center w-[4%] no-print action-column">操作</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-gray-200 bg-white">
+                                                    {categoryItems.map((item, idx) => {
+                                                        const isDefect = item.status === 'defect';
+                                                        const isPass = item.status === 'pass' || item.status === 'fixed';
+                                                        const rechecks = item.rechecks || [];
+                                                        const showRecheck = isDefect || item.status === 'fixed' || rechecks.length > 0;
+                                                        return (
+                                                            <React.Fragment key={item.id}>
+                                                            <tr className={`hover:bg-gray-50 transition ${isDefect ? 'row-defect' : ''}`}>
+                                                                <td className="px-2 py-2 align-top pt-3">
+                                                                    <AutoTextarea 
+                                                                        value={item.subCategory} 
+                                                                        onChange={val => handleFieldChange(item.id, 'subCategory', val)}
+                                                                        resizeKey={activeTab}
+                                                                        className="w-full bg-transparent font-bold underline decoration-gray-300 underline-offset-4 outline-none focus:decoration-black resize-none overflow-hidden" 
+                                                                        rows={1} 
+                                                                        placeholder="分類..."
+                                                                    />
+                                                                </td>
+                                                                <td className="px-2 py-2 align-top pt-3">
+                                                                    <AutoTextarea 
+                                                                        value={item.content} 
+                                                                        onChange={val => handleFieldChange(item.id, 'content', val)}
+                                                                        resizeKey={activeTab}
+                                                                        className="w-full bg-transparent font-medium outline-none resize-none overflow-hidden" 
+                                                                        rows={2} 
+                                                                        placeholder="填寫驗收標準..."
+                                                                    />
+                                                                </td>
+                                                                <td className="px-1 py-2 align-middle text-center">
+                                                                    <select
+                                                                        value={item.status}
+                                                                        onChange={(e) => handleStatusChange(item.id, e.target.value)}
+                                                                        className={`w-full py-1.5 px-1 rounded text-xs font-bold border transition-colors outline-none cursor-pointer select-custom ${STATUS_MAP[item.status].class}`}
+                                                                    >
+                                                                        <option value="pending" className="bg-white text-gray-800">未驗收</option>
+                                                                        <option value="pass" className="bg-white text-gray-800">合格</option>
+                                                                        <option value="defect" className="bg-white text-red-600 font-bold">缺失</option>
+                                                                        <option value="fixed" className="bg-white text-blue-600 font-bold">已改善</option>
+                                                                    </select>
+                                                                </td>
+                                                                <td className="px-1 py-2 align-middle text-center">
+                                                                    <DateTimeField value={item.inspectTime || ''} onChange={val => handleFieldChange(item.id, 'inspectTime', val)} />
+                                                                </td>
+                                                                <td className="px-2 py-2 align-top pt-3">
+                                                                   <AutoTextarea 
+                                                                        value={item.remark} 
+                                                                        onChange={val => handleFieldChange(item.id, 'remark', val)}
+                                                                        resizeKey={activeTab}
+                                                                        className={`w-full bg-transparent outline-none resize-none overflow-hidden text-sm ${isDefect ? 'text-red-700 font-medium placeholder-red-300' : 'text-gray-600'}`} 
+                                                                        rows={2} 
+                                                                        placeholder={isDefect ? "描述缺失..." : "備註..."}
+                                                                    />
+                                                                </td>
+                                                                <td className="px-1 py-2 align-middle text-center">
+                                                                    {isPass ? (
+                                                                        <span className="text-gray-400 text-xs font-medium bg-gray-50 px-1 py-1 rounded block w-full text-center">不須覆驗</span>
+                                                                    ) : (
+                                                                        <input 
+                                                                            type="date" 
+                                                                            value={item.reinspectDate} 
+                                                                            onChange={e => handleFieldChange(item.id, 'reinspectDate', e.target.value)} 
+                                                                            className={`w-full bg-transparent outline-none text-xs text-center border-b ${isDefect && !item.reinspectDate ? 'border-red-400' : 'border-transparent'} hover:border-gray-300`} 
+                                                                        />
+                                                                    )}
+                                                                </td>
+                                                                
+                                                                <td className="px-2 py-2 align-middle text-center relative">
+                                                                    {!item.photoUrl ? (
+                                                                        <>
+                                                                            <label htmlFor={`photo-${item.id}`} className="cursor-pointer flex flex-col items-center justify-center w-full aspect-square max-w-[80px] mx-auto rounded border border-dashed border-gray-300 bg-gray-50 hover:bg-gray-100 transition no-print text-gray-400 hover:text-gray-600" title="上傳照片">
+                                                                                <Icons.Camera />
+                                                                                <span className="text-[10px] mt-1 font-medium leading-tight">新增照片</span>
+                                                                            </label>
+                                                                            <input type="file" id={`photo-${item.id}`} accept="image/*" capture="environment" className="hidden" onChange={(e) => handlePhotoUpload(item.id, e)} />
+                                                                        </>
+                                                                    ) : (
+                                                                        <div className="relative inline-block group mx-auto w-full max-w-[90px]">
+                                                                            <img src={item.photoUrl} alt="附件" className="w-full h-auto object-contain rounded shadow-sm border border-gray-300" />
+                                                                            <button onClick={() => removePhoto(item.id)} className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 hidden group-hover:block no-print shadow border border-white z-10" title="移除照片">
+                                                                                <Icons.X />
+                                                                            </button>
+                                                                        </div>
+                                                                    )}
+                                                                </td>
+                                                                
+                                                                <td className="px-1 py-2 align-middle text-center no-print action-column">
+                                                                    <button onClick={() => handleRemoveItem(item.id)} className="text-gray-300 hover:text-red-500 transition p-1 mx-auto block">
+                                                                        <Icons.Trash />
+                                                                    </button>
+                                                                </td>
+                                                            </tr>
+
+                                                            {showRecheck && (
+                                                                <tr className={`recheck-row ${rechecks.length === 0 ? 'no-print' : ''}`}>
+                                                                    <td colSpan="8" className="px-3 py-2 bg-red-50 border-l-4 border-red-300">
+                                                                        <div className="text-xs font-bold text-red-700 mb-1">↳ 復驗紀錄（改善至驗收合格）</div>
+                                                                        {rechecks.map((rc, k) => (
+                                                                            <div key={rc.id} className="recheck-line flex flex-wrap md:flex-nowrap items-start gap-3 py-2 border-t border-red-100">
+                                                                                <span className="w-14 shrink-0 text-xs font-bold text-gray-600 pt-1">第 {k + 1} 次</span>
+                                                                                <DateTimeField value={rc.time} onChange={val => handleRecheckChange(item.id, rc.id, { time: val })} className="w-36 shrink-0" />
+                                                                                <div className="flex-1 min-w-[180px]">
+                                                                                    <AutoTextarea
+                                                                                        value={rc.content}
+                                                                                        onChange={val => handleRecheckChange(item.id, rc.id, { content: val })}
+                                                                                        resizeKey={activeTab}
+                                                                                        rows={2}
+                                                                                        placeholder="復驗檢查內容（改善做法、檢查結果…）"
+                                                                                        className="w-full bg-transparent text-sm outline-none resize-none overflow-hidden"
+                                                                                    />
+                                                                                </div>
+                                                                                <div className="w-32 shrink-0 flex flex-col gap-1 pt-1">
+                                                                                    <Glyph checked={rc.result === 'pass'} label="合格" onClick={() => handleRecheckChange(item.id, rc.id, { result: rc.result === 'pass' ? 'pending' : 'pass' })} className={rc.result === 'pass' ? 'text-blue-700 font-bold' : ''} />
+                                                                                    <Glyph checked={rc.result === 'fail'} label="未合格" onClick={() => handleRecheckChange(item.id, rc.id, { result: rc.result === 'fail' ? 'pending' : 'fail' })} className={rc.result === 'fail' ? 'text-red-600 font-bold' : ''} />
+                                                                                </div>
+                                                                                <button onClick={() => handleRemoveRecheck(item.id, rc.id)} className="no-print shrink-0 text-gray-300 hover:text-red-500 p-1" title="刪除此復驗紀錄"><Icons.Trash /></button>
+                                                                            </div>
+                                                                        ))}
+                                                                        <button onClick={() => handleAddRecheck(item.id)} className="no-print flex items-center gap-1 text-red-600 hover:text-red-800 font-bold text-xs pt-2">
+                                                                            <Icons.Plus /> 新增復驗紀錄
+                                                                        </button>
+                                                                    </td>
+                                                                </tr>
+                                                            )}
+                                                            </React.Fragment>
+                                                        );
+                                                    })}
+                                                    
+                                                    <tr className="bg-gray-50 no-print action-column">
+                                                        <td colSpan="8" className="px-4 py-3">
+                                                            <button onClick={handleAddItem} className="flex items-center gap-1 text-gray-600 hover:text-black font-bold text-xs transition">
+                                                                <Icons.Plus /> 於此類別新增驗收項目
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                        
+                        <div className="hidden print-only mt-12 pt-8 border-t-2 border-gray-900 page-break-inside-avoid">
+                            <div className="flex justify-between items-end px-10">
+                                <div className="text-center w-48">
+                                    <div className="border-b border-gray-400 h-16 mb-2"></div>
+                                    <p className="font-bold text-sm">專案/監工作業簽認</p>
+                                </div>
+                                <div className="text-center w-48">
+                                    <div className="border-b border-gray-400 h-16 mb-2"></div>
+                                    <p className="font-bold text-sm">設計總監/業主覆核</p>
+                                </div>
+                            </div>
+                        </div>
+
+                    </div>
+                    )}
+
+                    {page === 'completion' && (
+                        <CompletionPage completion={completion} setCompletion={setCompletion} projectInfo={projectInfo} showToast={showToast} />
+                    )}
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
