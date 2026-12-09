@@ -2,7 +2,7 @@
 <html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- 安全性：限制可載入的腳本來源 / 連線目標 / 內嵌物件（V4.12）-->
     <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdnjs.cloudflare.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://www.googleapis.com https://accounts.google.com; frame-src https://accounts.google.com; object-src 'none'; base-uri 'none'; form-action 'none'">
     <meta name="referrer" content="no-referrer">
@@ -28,7 +28,7 @@
     'use strict';
 
     /* ============================================================
-     * QuoteLib：INTOCANAAN 工程預算系統 V4.12 核心運算函式庫
+     * QuoteLib：INTOCANAAN 工程預算系統 V4.13 核心運算函式庫
      * 純函式，不依賴 React / DOM（Excel 產生函式需傳入 ExcelJS）。
      * ============================================================ */
 
@@ -231,6 +231,30 @@
         return list;
     }
 
+    /* ---------- 項次編號（與列印報價單一致：分頁序號-分類字母-項次）---------- */
+    function letterOf(n) {
+        var s = '';
+        do { s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; } while (n >= 0);
+        return s;
+    }
+    function numberItems(items, categories) {
+        var map = Object.create(null);
+        var cats = (categories || []).slice();
+        items.forEach(function (i) { if (cats.indexOf(i.sheetName) < 0) cats.push(i.sheetName); });
+        cats.forEach(function (cat, idx) {
+            var ci = items.filter(function (i) { return i.sheetName === cat; });
+            if (!ci.length) return;
+            var groups = new Map();
+            ci.forEach(function (i) { var g = i.category || '未分類'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(i); });
+            var gi = 0;
+            groups.forEach(function (list) {
+                var letter = letterOf(gi++);
+                list.forEach(function (it, k) { map[it.id] = (CN[idx] || String(idx + 1)) + '-' + letter + '-' + (k + 1); });
+            });
+        });
+        return map;
+    }
+
     /* ---------- 版本比對 ---------- */
     function normName(s) { return String(s || '').replace(/\s+/g, '').toLowerCase(); }
     var EPS = 1e-9;
@@ -316,6 +340,10 @@
                 prevCost: costTotal(p), curCost: 0, costDelta: -costTotal(p) });
         });
 
+        // 項次（新版沿用目前報價單編號；刪減項目使用前版編號）
+        var noP = numberItems(P, o.prev.categories || []), noC = numberItems(C, o.cur.categories || []);
+        rows.forEach(function (r) { r.prevNo = r.prev ? (noP[r.prev.id] || '') : ''; r.curNo = r.cur ? (noC[r.cur.id] || '') : ''; });
+
         // 排序：依分頁順序 → 增加、修改、減少、未變動
         var sheetOrder = [];
         var pushSheet = function (s) { if (s && sheetOrder.indexOf(s) < 0) sheetOrder.push(s); };
@@ -340,8 +368,9 @@
 
         return {
             rows: visible, allRows: sorted, counts: counts, sheets: sheets, sheetOrder: sheetOrder,
-            prevTotals: computeTotals(o.prev.items, o.prev.managementFeeRate, o.prev.designFee, o.prev.includeTax),
-            curTotals: computeTotals(o.cur.items, o.cur.managementFeeRate, o.cur.designFee, o.cur.includeTax),
+            includeDesign: o.includeDesign !== false,
+            prevTotals: computeTotals(o.prev.items, o.prev.managementFeeRate, o.includeDesign === false ? 0 : o.prev.designFee, o.prev.includeTax),
+            curTotals: computeTotals(o.cur.items, o.cur.managementFeeRate, o.includeDesign === false ? 0 : o.cur.designFee, o.cur.includeTax),
             unmatchedPrev: P.filter(function (p) { return !usedPrev[p.id]; })
         };
     }
@@ -566,8 +595,10 @@
         ws.getRow(r).height = 22; r++;
         var P = diff.prevTotals, C = diff.curTotals;
         [['未稅工程總計', P.netTotalPrice, C.netTotalPrice], ['工程監管費', P.managementFee, C.managementFee],
-            ['設計費', P.designFee, C.designFee], ['營業稅', P.tax, C.tax], ['總預算金額', P.grossTotal, C.grossTotal]].forEach(function (x, i) {
-            var big = i === 4, dl = x[2] - x[1];
+            ['設計費', P.designFee, C.designFee], ['營業稅', P.tax, C.tax], ['總預算金額', P.grossTotal, C.grossTotal]]
+            .filter(function (x) { return !(x[0] === '設計費' && diff.includeDesign === false); })
+            .forEach(function (x, i, arr) {
+            var big = i === arr.length - 1, dl = x[2] - x[1];
             put(ws, r, 1, x[0], { bold: big, fill: big ? F_TOTAL : undefined });
             put(ws, r, 2, x[1], { align: 'right', fmt: MONEY, bold: big, fill: big ? F_TOTAL : undefined });
             put(ws, r, 3, x[2], { align: 'right', fmt: MONEY, bold: big, fill: big ? F_TOTAL : undefined });
@@ -594,11 +625,11 @@
         });
 
         /* 明細 */
-        var dw = internal ? [8, 20, 34, 10, 9, 13, 14, 10, 9, 13, 14, 14, 12, 40] : [8, 20, 34, 10, 9, 13, 14, 10, 9, 13, 14, 14, 40];
+        var dw = internal ? [10, 10, 8, 20, 34, 10, 9, 13, 14, 10, 9, 13, 14, 14, 12, 40] : [10, 10, 8, 20, 34, 10, 9, 13, 14, 10, 9, 13, 14, 14, 40];
         var wd = newSheet(wb, '增減明細', dw, true);
         var dn = dw.length;
         r = titleBlock(wd, dn, (d.curInfo.projectName || '') + ' 增減明細', '藍色＝新增／增加　紅色＝刪減／減少　橘色＝修改');
-        var dh = ['異動', '工程分頁', '項目', '前版數量', '前版單位', '前版單價', '前版複價', '新版數量', '新版單位', '新版單價', '新版複價', '報價差額'];
+        var dh = ['新版項次', '前版項次', '異動', '工程分頁', '項目', '前版數量', '前版單位', '前版單價', '前版複價', '新版數量', '新版單位', '新版單價', '新版複價', '報價差額'];
         if (internal) dh.push('成本差額');
         dh.push('變更說明');
         dh.forEach(function (h, i) { put(wd, r, i + 1, h, { bold: true, align: 'center', fill: F_HEAD }); });
@@ -613,6 +644,8 @@
             var base = { color: row.type === 'same' ? C_GRAY : tc, fill: tf || undefined };
             var desc = row.type === 'modified' ? row.changes.map(fmtChange).join('\n') : (row.type === 'added' ? '新增項目' : (row.type === 'removed' ? '刪除項目' : ''));
             var c = 1;
+            put(wd, r, c++, row.curNo || '', Object.assign({ align: 'center', bold: true }, base));
+            put(wd, r, c++, row.prevNo || '', Object.assign({ align: 'center' }, base));
             put(wd, r, c++, TYPE_LABEL[row.type], Object.assign({ bold: true, align: 'center' }, base));
             put(wd, r, c++, row.sheet, base);
             put(wd, r, c++, nm, Object.assign({ bold: true }, base));
@@ -627,7 +660,7 @@
             put(wd, r, c++, row.delta, Object.assign({ align: 'right', fmt: DELTA, bold: true }, base, { color: row.type === 'same' ? C_GRAY : deltaColor(row.delta) }));
             if (internal) put(wd, r, c++, row.costDelta, Object.assign({ align: 'right', fmt: DELTA }, base));
             put(wd, r, c++, desc, base);
-            wd.getRow(r).height = rowHeight([[nm, dw[2]], [desc, dw[dn - 1]]]);
+            wd.getRow(r).height = rowHeight([[nm, dw[4]], [desc, dw[dn - 1]]]);
             r++;
         });
         if (!diff.rows.length) mergePut(wd, r, 1, dn, '兩版本之間沒有任何差異', { align: 'center', color: C_GRAY });
@@ -722,7 +755,158 @@
         return wb;
     }
 
+    /* ============================================================
+     * 匯入「系統 Excel」（本系統 / 同格式系統匯出之 .xlsx）
+     * ============================================================ */
+    function cellText(v) {
+        if (v === null || v === undefined) return '';
+        if (typeof v === 'object') {
+            if (v instanceof Date) return isNaN(v.getTime()) ? '' : v.toISOString().slice(0, 10);
+            if (Array.isArray(v.richText)) return v.richText.map(function (t) { return t && t.text ? t.text : ''; }).join('');
+            if (v.result !== undefined) return cellText(v.result);
+            if (v.text !== undefined) return cellText(v.text);
+            return '';
+        }
+        return String(v);
+    }
+    var PLACEHOLDER = { '（新增工項於此）': 1, '(新增工項於此)': 1 };
+    var HIDE_MARK = '[不列入報價單]';
+    var INFO_LABELS = { '專案編號': 'projectId', '專案名稱': 'projectName', '預算單': 'budgetTitle', '分頁': 'sheetLabel', '日期': 'date' };
+
+    // rows：二維陣列（rows[0] 為第 1 列）。回傳 null 代表非系統格式分頁
+    function parseSystemRows(rows, title) {
+        var hdr = -1, r, i;
+        for (r = 0; r < Math.min(rows.length, 20); r++) {
+            var keys = (rows[r] || []).map(function (c) { return cellText(c).trim(); });
+            if (keys.indexOf('name') >= 0 && keys.indexOf('price') >= 0 && keys.indexOf('cost') >= 0) { hdr = r; break; }
+        }
+        if (hdr < 0) return null;
+        var col = Object.create(null);
+        (rows[hdr] || []).forEach(function (c, idx) { var k = cellText(c).trim(); if (k && col[k] === undefined) col[k] = idx; });
+        var info = {};
+        for (r = 0; r < hdr; r++) {
+            var row = rows[r] || [];
+            for (i = 0; i < row.length; i++) {
+                var lab = cellText(row[i]).replace(/[:：\s]/g, '');
+                var key = INFO_LABELS[lab];
+                if (!key || info[key] !== undefined) continue;
+                for (var j = i + 1; j < row.length; j++) {
+                    var t = cellText(row[j]).trim();
+                    if (t) { info[key] = t; i = j; break; }
+                }
+            }
+        }
+        var sheetLabel = str(info.sheetLabel || title, 100) || '未分類';
+        var seen = Object.create(null), items = [];
+        for (r = hdr + 1; r < rows.length && items.length < LIMITS.MAX_ITEMS; r++) {
+            var rw = rows[r] || [];
+            var g = function (k) { return col[k] === undefined ? undefined : rw[col[k]]; };
+            var name = cellText(g('name')).trim();
+            if (!name || PLACEHOLDER[name]) continue;
+            var del = cellText(rw[col['delete'] !== undefined ? col['delete'] : 0]).trim().toLowerCase();
+            if (['v', 'x', '1', 'true', 'y', '刪除'].indexOf(del) >= 0) continue;
+            var inNote = cellText(g('note_internal1')).trim();
+            var hide = inNote.indexOf(HIDE_MARK) === 0;
+            if (hide) inNote = inNote.slice(HIDE_MARK.length).trim();
+            var qty = num(g('price_quantity') !== undefined && cellText(g('price_quantity')) !== '' ? g('price_quantity') : g('budget_quantity'), 0);
+            var unit = cellText(g('price_unit')).trim() || '式';
+            var cQty = cellText(g('budget_quantity')) !== '' ? num(g('budget_quantity'), qty) : qty;
+            var cUnit = cellText(g('cost_unit')).trim() || unit;
+            var raw = {
+                id: cellText(g('id')).trim(), sheetName: sheetLabel,
+                status: col.name === 5 ? (cellText(rw[4]).trim() || '○○') : '○○',
+                name: name, category: cellText(g('category')).trim(), provider: cellText(g('provider')).trim(),
+                internalNote: inNote, note: cellText(g('note')).trim(),
+                quantity: qty, unit: unit, unitCost: num(g('cost')), unitPrice: num(g('price')), autoPrice: false
+            };
+            if (hide) raw.hideInQuote = true;
+            if (Math.abs(cQty - qty) > EPS || cUnit !== unit) { raw.costDiff = true; raw.costQty = cQty; raw.costUnit = cUnit; }
+            var it = sanitizeItem(raw, seen);
+            if (it) items.push(it);
+        }
+        return { sheetName: sheetLabel, info: info, items: items };
+    }
+
+    function normDate(s) {
+        var m = String(s || '').match(/(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})/);
+        return m ? m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2) : '';
+    }
+
+    function readSystemWorkbook(ExcelJS, buffer) {
+        var wb = new ExcelJS.Workbook();
+        return wb.xlsx.load(buffer).then(function () {
+            var sheets = [], info = {}, total = 0;
+            wb.eachSheet(function (ws) {
+                if (sheets.length >= LIMITS.MAX_CATS) return;
+                var rows = [], maxR = Math.min(ws.rowCount, LIMITS.MAX_ITEMS + 20), maxC = Math.min(Math.max(ws.columnCount, 1), 60);
+                for (var r = 1; r <= maxR; r++) {
+                    var row = ws.getRow(r), arr = [];
+                    for (var c = 1; c <= maxC; c++) arr.push(row.getCell(c).value);
+                    rows.push(arr);
+                }
+                var p = parseSystemRows(rows, ws.name);
+                if (!p) return;
+                if (!sheets.some(function (x) { return x.sheetName === p.sheetName; })) {
+                    total += p.items.length;
+                    sheets.push(p);
+                    ['projectId', 'projectName', 'budgetTitle', 'date'].forEach(function (k) { if (!info[k] && p.info[k]) info[k] = p.info[k]; });
+                }
+            });
+            if (total > LIMITS.MAX_ITEMS) throw new Error('工項數量超過上限 ' + LIMITS.MAX_ITEMS);
+            if (info.date) info.date = normDate(info.date) || '';
+            Object.keys(info).forEach(function (k) { info[k] = str(info[k], k === 'date' ? 20 : 200); if (!info[k]) delete info[k]; });
+            return { sheets: sheets, info: info, total: total };
+        });
+    }
+
+    // mode: 'merge'（依 ID／分頁+名稱更新，其餘新增）或 'replace'（取代全部工項）。純函式，可重複試算預覽
+    function mergeImported(cur, parsed, mode) {
+        var stats = { added: 0, updated: 0, unchanged: 0, removed: 0 };
+        var incoming = [];
+        parsed.sheets.forEach(function (s) { s.items.forEach(function (i) { incoming.push(i); }); });
+        var sheetNames = parsed.sheets.map(function (s) { return s.sheetName; });
+        if (mode === 'replace') {
+            stats.removed = cur.items.length; stats.added = incoming.length;
+            return { items: incoming.map(function (i) { return Object.assign({}, i); }), categories: sheetNames.length ? sheetNames : cur.categories.slice(), stats: stats };
+        }
+        var items = cur.items.map(function (i) { return Object.assign({}, i); });
+        var byId = Object.create(null), byKey = Object.create(null), usedIdx = Object.create(null);
+        items.forEach(function (i, idx) {
+            byId[i.id] = idx;
+            var nm = normName(i.name);
+            if (nm) (byKey[normName(i.sheetName) + '|' + nm] = byKey[normName(i.sheetName) + '|' + nm] || []).push(idx);
+        });
+        var cats = cur.categories.slice();
+        sheetNames.forEach(function (n) { if (cats.indexOf(n) < 0 && cats.length < LIMITS.MAX_CATS) cats.push(n); });
+        var FIELDS = ['sheetName', 'status', 'name', 'category', 'provider', 'internalNote', 'note', 'quantity', 'unit', 'unitCost'];
+        incoming.forEach(function (inc) {
+            var idx = (inc.id && byId[inc.id] !== undefined && !usedIdx[byId[inc.id]]) ? byId[inc.id] : undefined;
+            if (idx === undefined) {
+                var q = byKey[normName(inc.sheetName) + '|' + normName(inc.name)];
+                if (q) { for (var k = 0; k < q.length; k++) { if (!usedIdx[q[k]]) { idx = q[k]; break; } } }
+            }
+            if (idx === undefined) {
+                var nw = Object.assign({}, inc);
+                if (items.some(function (x) { return x.id === nw.id; })) nw.id = genId();
+                items.push(nw); stats.added++;
+                return;
+            }
+            usedIdx[idx] = 1;
+            var old = items[idx], nx = Object.assign({}, old), changed = false;
+            FIELDS.forEach(function (f) { if (String(nx[f]) !== String(inc[f])) { nx[f] = inc[f]; changed = true; } });
+            if (inc.hideInQuote) { if (!nx.hideInQuote) { nx.hideInQuote = true; changed = true; } }
+            else if (!nx.hideInQuote && Math.abs(num(nx.unitPrice) - num(inc.unitPrice)) > EPS) { nx.unitPrice = inc.unitPrice; nx.autoPrice = false; changed = true; }
+            if (inc.costDiff) {
+                if (!nx.costDiff || num(nx.costQty) !== num(inc.costQty) || nx.costUnit !== inc.costUnit) { nx.costDiff = true; nx.costQty = inc.costQty; nx.costUnit = inc.costUnit; changed = true; }
+            } else if (nx.costDiff) { delete nx.costDiff; delete nx.costQty; delete nx.costUnit; changed = true; }
+            if (changed) { items[idx] = nx; stats.updated++; } else stats.unchanged++;
+        });
+        return { items: items, categories: cats, stats: stats };
+    }
+
     root.QuoteLib = {
+        numberItems: numberItems, letterOf: letterOf,
+        parseSystemRows: parseSystemRows, readSystemWorkbook: readSystemWorkbook, mergeImported: mergeImported, normDate: normDate,
         LIMITS: LIMITS, CN: CN, STEPS: STEPS, NO_VENDOR: NO_VENDOR,
         num: num, str: str, genId: genId, safeFileName: safeFileName,
         costQtyOf: costQtyOf, costUnitOf: costUnitOf, costTotal: costTotal, priceTotal: priceTotal,
@@ -759,6 +943,12 @@
             input, textarea { border: none !important; background: transparent !important; padding: 0 !important; resize: none; overflow: hidden; pointer-events: none;}
         }
         .print-only { display: none; }
+        html { -webkit-text-size-adjust: 100%; }
+        button, [role=tab] { touch-action: manipulation; }
+        @media (max-width: 1279px) {
+            .no-print input:not([type=checkbox]):not([type=radio]):not([type=file]), .no-print select, .no-print textarea { font-size: 16px; }
+            .tb button { min-width: 40px; min-height: 40px; }
+        }
         @page { size: A4; margin: 10mm; }
         @media print {
             .cmp-print, .cmp-print * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -884,30 +1074,170 @@
             reader.readAsText(file, 'UTF-8');
         });
 
-        // ===== V4.12 新增：版本比對表格（網頁與列印共用）=====
-        function CompareTable({ diff, internal, editable, manualPairs, onPair, onUnpair }) {
-            const cols = 6 + (internal ? 1 : 0);
-            const out = [];
+        // ===== V4.13 新增：SVG 圖示 / 響應式 hooks =====
+        const svgProps = (size) => ({ xmlns: 'http://www.w3.org/2000/svg', width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true });
+        const IconEdit = ({ size = 18 }) => <svg {...svgProps(size)}><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>;
+        const IconFactory = ({ size = 18 }) => <svg {...svgProps(size)}><path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8l-7 5V8l-7 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M17 18h1"/><path d="M12 18h1"/><path d="M7 18h1"/></svg>;
+        const IconCompare = ({ size = 18 }) => <svg {...svgProps(size)}><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/></svg>;
+        const IconFileInput = ({ size = 15 }) => <svg {...svgProps(size)}><path d="M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M2 15h10"/><path d="m9 18 3-3-3-3"/></svg>;
+
+        function useMedia(query, fallback) {
+            const get = () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query).matches : fallback);
+            const [m, setM] = useState(get);
+            useEffect(() => {
+                if (!window.matchMedia) return;
+                const mq = window.matchMedia(query);
+                const on = () => setM(mq.matches);
+                on();
+                if (mq.addEventListener) mq.addEventListener('change', on); else mq.addListener(on);
+                return () => { if (mq.removeEventListener) mq.removeEventListener('change', on); else mq.removeListener(on); };
+            }, [query]);
+            return m;
+        }
+        const useIsDesktop = () => useMedia('(min-width: 1280px)', true);  // 桌機：完整表格；其餘（手機/平板）：卡片
+        const useIsPhone = () => useMedia('(max-width: 767px)', false);
+
+        // ===== V4.13：頁面切換（電腦＝上方分段按鈕；手機/平板＝底部 SVG 圖示列）=====
+        const VIEW_TABS = [['edit', '報價編輯', IconEdit], ['vendor', '廠商成本', IconFactory], ['compare', '版本比對', IconCompare]];
+        function ViewSwitcher({ view, setView }) {
+            return (
+                <>
+                    <div className="hidden md:flex items-center gap-1.5 mb-4 no-print" role="tablist" aria-label="頁面切換">
+                        {VIEW_TABS.map(([k, label, Ico]) => (
+                            <button key={k} role="tab" aria-selected={view === k} aria-label={label} title={label} onClick={() => setView(k)}
+                                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold border transition ${view === k ? 'bg-zinc-900 text-white border-zinc-900 shadow-2xs' : 'bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50'}`}>
+                                <Ico size={16} /> {label}
+                            </button>
+                        ))}
+                    </div>
+                    <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-zinc-200 no-print" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }} aria-label="頁面切換">
+                        <div className="grid grid-cols-3">
+                            {VIEW_TABS.map(([k, label, Ico]) => (
+                                <button key={k} aria-label={label} aria-current={view === k ? 'page' : undefined} onClick={() => { setView(k); window.scrollTo && window.scrollTo(0, 0); }}
+                                    className={`flex flex-col items-center justify-center gap-0.5 py-2 min-h-[56px] text-[11px] font-bold transition ${view === k ? 'text-zinc-900' : 'text-zinc-400'}`}>
+                                    <span className={`px-4 py-1 rounded-full ${view === k ? 'bg-zinc-900 text-white' : ''}`}><Ico size={20} /></span>
+                                    {label}
+                                </button>
+                            ))}
+                        </div>
+                    </nav>
+                </>
+            );
+        }
+
+        // ===== 版本比對：總額列（設計費可選）=====
+        const totalRows = (diff, showDesign) => {
+            const P = diff.prevTotals, C = diff.curTotals;
+            const r = [['未稅工程總計', P.netTotalPrice, C.netTotalPrice], ['工程監管費', P.managementFee, C.managementFee]];
+            if (showDesign) r.push(['設計費', P.designFee, C.designFee]);
+            r.push(['營業稅', P.tax, C.tax]);
+            r.push(['總預算金額', P.grossTotal, C.grossTotal]);
+            return r;
+        };
+
+        // 項次欄：新版項次；若前版項次不同則附註
+        function NoCell({ row }) {
+            return (
+                <div className="font-mono text-[11px] leading-tight">
+                    <div className="font-bold">{row.curNo || '—'}</div>
+                    {row.prevNo && row.prevNo !== row.curNo && <div className="opacity-70 text-[10px]">前版 {row.prevNo}</div>}
+                </div>
+            );
+        }
+
+        // ===== V4.12/13：版本比對表格（網頁/列印共用；compact＝手機卡片版）=====
+        function CompareTable({ diff, internal, editable, manualPairs, onPair, onUnpair, compact }) {
+            const cols = 7 + (internal ? 1 : 0);
+            const entries = [];
             let lastSheet = null;
             diff.rows.forEach((row, i) => {
                 if (row.sheet !== lastSheet) {
                     lastSheet = row.sheet;
-                    const sh = diff.sheets.find(s => s.sheet === row.sheet);
-                    out.push(
-                        <tr key={'h-' + i} className="bg-zinc-100">
-                            <td colSpan={cols - 1} className="px-3 py-1.5 font-bold text-zinc-800 text-xs">{row.sheet}</td>
-                            <td className="px-3 py-1.5 text-right font-bold text-xs" style={{ color: deltaColor(sh ? sh.delta : 0) }}>{sh ? fmtDelta(sh.delta) : ''}</td>
+                    entries.push({ kind: 'sheet', key: 'h-' + i, sheet: row.sheet, sh: diff.sheets.find(s => s.sheet === row.sheet) });
+                }
+                entries.push({ kind: 'row', key: 'r-' + i, row });
+            });
+
+            const pairUi = (row) => (
+                <>
+                    {editable && row.type === 'added' && diff.unmatchedPrev.length > 0 && (
+                        <select value="" onChange={e => onPair(row.cur.id, e.target.value)} className="mt-1 max-w-full border border-zinc-300 rounded px-1 py-1 text-[11px] text-zinc-700 bg-white no-print" title="若此項目其實是前版某項目改名／改分頁，可在此手動配對">
+                            <option value="">↔ 手動配對前版項目…</option>
+                            {diff.unmatchedPrev.map(p => <option key={p.id} value={p.id}>{p.sheetName}｜{p.name || '（未命名）'}</option>)}
+                        </select>
+                    )}
+                    {editable && row.manual && (
+                        <button onClick={() => onUnpair(row.cur.id)} className="mt-1 text-[11px] underline text-zinc-500 hover:text-zinc-900 no-print">解除手動配對</button>
+                    )}
+                </>
+            );
+            const changesUi = (row) => (
+                <>
+                    {row.type === 'modified' && row.changes.map(c => (<div key={c.key}>{c.label}：{showVal(c.key, c.from)} → {showVal(c.key, c.to)}</div>))}
+                    {row.type === 'added' && <div>新增項目</div>}
+                    {row.type === 'removed' && <div>刪除項目</div>}
+                </>
+            );
+
+            if (!diff.rows.length) {
+                return <div className="px-3 py-6 text-center text-zinc-400 text-xs">兩版本之間沒有任何差異</div>;
+            }
+
+            if (compact) {
+                return (
+                    <div className="divide-y divide-zinc-200">
+                        {entries.map(en => {
+                            if (en.kind === 'sheet') {
+                                return (
+                                    <div key={en.key} className="flex items-center justify-between bg-zinc-100 px-3 py-2 text-xs">
+                                        <span className="font-bold text-zinc-800">{en.sheet}</span>
+                                        <span className="font-bold" style={{ color: deltaColor(en.sh ? en.sh.delta : 0) }}>{en.sh ? fmtDelta(en.sh.delta) : ''}</span>
+                                    </div>
+                                );
+                            }
+                            const row = en.row, st = TYPE_STYLE[row.type], it = row.cur || row.prev;
+                            return (
+                                <div key={en.key} className="px-3 py-2.5 text-xs" style={{ color: st.color, backgroundColor: st.bg }}>
+                                    <div className="flex items-start gap-2">
+                                        <span className="shrink-0 font-bold px-1.5 py-0.5 rounded border" style={{ borderColor: st.color }}>{st.label}</span>
+                                        <div className="min-w-0 flex-1">
+                                            <div className="font-medium whitespace-pre-wrap break-words">{it.name || '（未命名）'}{it.hideInQuote && <span className="ml-1 text-[10px] font-normal">〔不列入報價〕</span>}</div>
+                                            <div className="mt-0.5"><NoCell row={row} /></div>
+                                        </div>
+                                        <div className="shrink-0 text-right font-bold" style={{ color: row.type === 'same' ? '#71717a' : deltaColor(row.delta) }}>
+                                            {fmtDelta(row.delta)}
+                                            {internal && <div className="text-[10px] font-normal opacity-80">成本 {fmtDelta(row.costDelta)}</div>}
+                                        </div>
+                                    </div>
+                                    <div className="mt-1.5 grid grid-cols-2 gap-2 text-[11px]">
+                                        <div><span className="opacity-70">前版</span>{row.prev ? <div>{row.prev.quantity} {row.prev.unit} × {fmtMoney(row.prev.unitPrice)}<div className="font-bold">{fmtMoney(row.prevPrice)}</div></div> : <div>—</div>}</div>
+                                        <div><span className="opacity-70">新版</span>{row.cur ? <div>{row.cur.quantity} {row.cur.unit} × {fmtMoney(row.cur.unitPrice)}<div className="font-bold">{fmtMoney(row.curPrice)}</div></div> : <div>—</div>}</div>
+                                    </div>
+                                    <div className="mt-1 text-[11px]">{changesUi(row)}{pairUi(row)}</div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                );
+            }
+
+            const out = entries.map(en => {
+                if (en.kind === 'sheet') {
+                    return (
+                        <tr key={en.key} className="bg-zinc-100">
+                            <td colSpan={cols - 1} className="px-3 py-1.5 font-bold text-zinc-800 text-xs">{en.sheet}</td>
+                            <td className="px-3 py-1.5 text-right font-bold text-xs" style={{ color: deltaColor(en.sh ? en.sh.delta : 0) }}>{en.sh ? fmtDelta(en.sh.delta) : ''}</td>
                         </tr>
                     );
                 }
-                const st = TYPE_STYLE[row.type];
-                const it = row.cur || row.prev;
+                const row = en.row, st = TYPE_STYLE[row.type], it = row.cur || row.prev;
                 const side = (x, total) => x
                     ? (<div><div>{x.quantity} {x.unit} × {fmtMoney(x.unitPrice)}</div><div className="font-bold">{fmtMoney(total)}</div></div>)
                     : <span>—</span>;
-                out.push(
-                    <tr key={'r-' + i} style={{ color: st.color, backgroundColor: st.bg }} className="align-top border-b border-zinc-200">
-                        <td className="px-3 py-1.5 font-bold text-center whitespace-nowrap">{st.label}</td>
+                return (
+                    <tr key={en.key} style={{ color: st.color, backgroundColor: st.bg }} className="align-top border-b border-zinc-200">
+                        <td className="px-2 py-1.5 whitespace-nowrap"><NoCell row={row} /></td>
+                        <td className="px-2 py-1.5 font-bold text-center whitespace-nowrap">{st.label}</td>
                         <td className="px-3 py-1.5">
                             <div className="font-medium whitespace-pre-wrap">{it.name || '（未命名）'}{it.hideInQuote && <span className="ml-1 text-[10px] font-normal">〔不列入報價〕</span>}</div>
                             {it.category && <div className="text-[10px] opacity-70">{it.category}</div>}
@@ -916,31 +1246,16 @@
                         <td className="px-3 py-1.5 text-right whitespace-nowrap">{side(row.cur, row.curPrice)}</td>
                         <td className="px-3 py-1.5 text-right font-bold whitespace-nowrap" style={{ color: row.type === 'same' ? '#71717a' : deltaColor(row.delta) }}>{fmtDelta(row.delta)}</td>
                         {internal && <td className="px-3 py-1.5 text-right whitespace-nowrap">{fmtDelta(row.costDelta)}</td>}
-                        <td className="px-3 py-1.5 text-[11px]">
-                            {row.type === 'modified' && row.changes.map(c => (<div key={c.key}>{c.label}：{showVal(c.key, c.from)} → {showVal(c.key, c.to)}</div>))}
-                            {row.type === 'added' && <div>新增項目</div>}
-                            {row.type === 'removed' && <div>刪除項目</div>}
-                            {editable && row.type === 'added' && diff.unmatchedPrev.length > 0 && (
-                                <select value="" onChange={e => onPair(row.cur.id, e.target.value)} className="mt-1 max-w-[220px] border border-zinc-300 rounded px-1 py-0.5 text-[11px] text-zinc-700 bg-white no-print" title="若此項目其實是前版某項目改名／改分頁，可在此手動配對">
-                                    <option value="">↔ 手動配對前版項目…</option>
-                                    {diff.unmatchedPrev.map(p => <option key={p.id} value={p.id}>{p.sheetName}｜{p.name || '（未命名）'}</option>)}
-                                </select>
-                            )}
-                            {editable && row.manual && (
-                                <button onClick={() => onUnpair(row.cur.id)} className="mt-1 text-[11px] underline text-zinc-500 hover:text-zinc-900 no-print">解除手動配對</button>
-                            )}
-                        </td>
+                        <td className="px-3 py-1.5 text-[11px]">{changesUi(row)}{pairUi(row)}</td>
                     </tr>
                 );
             });
-            if (!diff.rows.length) {
-                out.push(<tr key="empty"><td colSpan={cols} className="px-3 py-6 text-center text-zinc-400">兩版本之間沒有任何差異</td></tr>);
-            }
             return (
-                <table className="w-full text-xs text-left min-w-[760px]">
+                <table className="w-full text-xs text-left min-w-[820px]">
                     <thead className="bg-zinc-50 text-zinc-500 font-bold border-b border-zinc-200">
                         <tr>
-                            <th className="px-3 py-2 w-16 text-center">異動</th>
+                            <th className="px-2 py-2 w-24">項次</th>
+                            <th className="px-2 py-2 w-14 text-center">異動</th>
                             <th className="px-3 py-2">項目</th>
                             <th className="px-3 py-2 text-right">前版</th>
                             <th className="px-3 py-2 text-right">新版</th>
@@ -954,30 +1269,32 @@
             );
         }
 
-        // ===== V4.12 新增：版本比對頁面 =====
-        function CompareView({ prevData, diff, internal, showSame, onInternal, onShowSame, onPick, onClear, onPdf, onExcel, busy, manualPairs, onPair, onUnpair, inputRef, onFile }) {
+        // ===== V4.12/13：版本比對頁面 =====
+        function CompareView({ prevData, diff, internal, showSame, showDesign, onInternal, onShowSame, onShowDesign, onPick, onClear, onPdf, onExcel, busy, manualPairs, onPair, onUnpair, inputRef, onFile }) {
+            const isPhone = useIsPhone();
             return (
                 <div className="no-print space-y-5">
                     <div className="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-2xs">
                         <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div>
-                                <h2 className="text-base font-bold text-zinc-900">🔀 報價單版本比對</h2>
+                            <div className="min-w-0">
+                                <h2 className="text-base font-bold text-zinc-900 flex items-center gap-2"><IconCompare size={18} /> 報價單版本比對</h2>
                                 <p className="text-xs text-zinc-500 mt-1">匯入「前一版」的 JSON 備份檔，與目前畫面上的報價單比對增減項目。<span className="font-bold" style={{ color: '#1d4ed8' }}>藍色＝新增／增加</span>、<span className="font-bold" style={{ color: '#dc2626' }}>紅色＝刪減／減少</span>、<span className="font-bold" style={{ color: '#b45309' }}>橘色＝修改</span>。</p>
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
                                 <input type="file" ref={inputRef} onChange={onFile} className="hidden" accept=".json,application/json" />
-                                <button onClick={onPick} className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-900 text-white rounded-lg text-xs font-bold hover:bg-black transition"><IconFolderOpen /> 匯入前一版 JSON</button>
-                                {prevData && <button onClick={onClear} className="px-3 py-1.5 bg-zinc-100 text-zinc-700 rounded-lg text-xs font-bold hover:bg-zinc-200 transition">清除比對</button>}
+                                <button onClick={onPick} className="flex items-center gap-1.5 px-3 py-2 bg-zinc-900 text-white rounded-lg text-xs font-bold hover:bg-black transition"><IconFolderOpen /> 匯入前一版 JSON</button>
+                                {prevData && <button onClick={onClear} className="px-3 py-2 bg-zinc-100 text-zinc-700 rounded-lg text-xs font-bold hover:bg-zinc-200 transition">清除比對</button>}
                             </div>
                         </div>
                         {prevData && (
-                            <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs border-t border-zinc-100 pt-3">
-                                <span className="text-zinc-500">前版檔案：<b className="text-zinc-800 break-all">{prevData.fileName}</b>{prevData.info.projectName ? '（' + prevData.info.projectName + (prevData.info.date ? ' ' + prevData.info.date : '') + '）' : ''}</span>
-                                <label className="flex items-center gap-1.5 cursor-pointer font-bold text-zinc-700"><input type="checkbox" checked={showSame} onChange={e => onShowSame(e.target.checked)} className="w-3.5 h-3.5" /> 顯示未變動項目</label>
-                                <label className="flex items-center gap-1.5 cursor-pointer font-bold text-rose-800" title="勾選後會顯示成本差額與隱藏項目；對外 PDF 請不要勾選"><input type="checkbox" checked={internal} onChange={e => onInternal(e.target.checked)} className="w-3.5 h-3.5" /> 內部檢視（含成本與隱藏項目）</label>
-                                <div className="flex gap-2 ml-auto">
-                                    <button onClick={onPdf} disabled={!diff || busy} className="px-3 py-1.5 bg-rose-900/90 text-white rounded-lg text-xs font-bold hover:bg-rose-900 disabled:opacity-50 transition">匯出比對 PDF</button>
-                                    <button onClick={onExcel} disabled={!diff || busy} className="px-3 py-1.5 bg-emerald-800 text-white rounded-lg text-xs font-bold hover:bg-emerald-900 disabled:opacity-50 transition">匯出比對 Excel</button>
+                            <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2.5 text-xs border-t border-zinc-100 pt-3">
+                                <span className="text-zinc-500 w-full">前版檔案：<b className="text-zinc-800 break-all">{prevData.fileName}</b>{prevData.info.projectName ? '（' + prevData.info.projectName + (prevData.info.date ? ' ' + prevData.info.date : '') + '）' : ''}</span>
+                                <label className="flex items-center gap-1.5 cursor-pointer font-bold text-zinc-700"><input type="checkbox" checked={showSame} onChange={e => onShowSame(e.target.checked)} className="w-4 h-4" /> 顯示未變動項目</label>
+                                <label className="flex items-center gap-1.5 cursor-pointer font-bold text-zinc-700" title="本次報價若未含設計費，可取消勾選：兩版皆以不含設計費計算總額與稅金"><input type="checkbox" checked={showDesign} onChange={e => onShowDesign(e.target.checked)} className="w-4 h-4" /> 顯示設計費</label>
+                                <label className="flex items-center gap-1.5 cursor-pointer font-bold text-rose-800" title="勾選後會顯示成本差額與隱藏項目；對外 PDF 請不要勾選"><input type="checkbox" checked={internal} onChange={e => onInternal(e.target.checked)} className="w-4 h-4" /> 內部檢視（含成本與隱藏項目）</label>
+                                <div className="flex gap-2 sm:ml-auto w-full sm:w-auto">
+                                    <button onClick={onPdf} disabled={!diff || busy} className="flex-1 sm:flex-none px-3 py-2 bg-rose-900/90 text-white rounded-lg text-xs font-bold hover:bg-rose-900 disabled:opacity-50 transition">匯出比對 PDF</button>
+                                    <button onClick={onExcel} disabled={!diff || busy} className="flex-1 sm:flex-none px-3 py-2 bg-emerald-800 text-white rounded-lg text-xs font-bold hover:bg-emerald-900 disabled:opacity-50 transition">匯出比對 Excel</button>
                                 </div>
                             </div>
                         )}
@@ -991,22 +1308,37 @@
 
                     {prevData && diff && (
                         <>
-                            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-                                <div className="bg-white rounded-xl border border-zinc-200 p-3"><div className="text-[10px] font-bold text-zinc-400">前版總額</div><div className="text-sm md:text-base font-black text-zinc-800">{fmtMoney(diff.prevTotals.grossTotal)}</div></div>
-                                <div className="bg-white rounded-xl border border-zinc-200 p-3"><div className="text-[10px] font-bold text-zinc-400">新版總額</div><div className="text-sm md:text-base font-black text-zinc-900">{fmtMoney(diff.curTotals.grossTotal)}</div></div>
-                                <div className="bg-white rounded-xl border border-zinc-200 p-3"><div className="text-[10px] font-bold text-zinc-400">差額</div><div className="text-sm md:text-base font-black" style={{ color: deltaColor(diff.curTotals.grossTotal - diff.prevTotals.grossTotal) }}>{fmtDelta(diff.curTotals.grossTotal - diff.prevTotals.grossTotal)}</div></div>
-                                <div className="bg-white rounded-xl border border-zinc-200 p-3 col-span-2 lg:col-span-2 flex flex-wrap gap-x-4 gap-y-1 items-center text-xs font-bold">
-                                    <span style={{ color: '#1d4ed8' }}>新增 {diff.counts.added}</span>
-                                    <span style={{ color: '#dc2626' }}>刪減 {diff.counts.removed}</span>
-                                    <span style={{ color: '#b45309' }}>修改 {diff.counts.modified}</span>
-                                    <span className="text-zinc-400">未變動 {diff.counts.same}</span>
+                            <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-2xs overflow-hidden">
+                                <div className="px-4 py-2.5 border-b border-zinc-100 flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-xs font-bold text-zinc-700">總額比較</span>
+                                    <span className="flex gap-x-4 text-xs font-bold">
+                                        <span style={{ color: '#1d4ed8' }}>新增 {diff.counts.added}</span>
+                                        <span style={{ color: '#dc2626' }}>刪減 {diff.counts.removed}</span>
+                                        <span style={{ color: '#b45309' }}>修改 {diff.counts.modified}</span>
+                                        <span className="text-zinc-400">未變動 {diff.counts.same}</span>
+                                    </span>
+                                </div>
+                                <div className="overflow-x-auto">
+                                    <table className="w-full text-xs min-w-[320px]">
+                                        <thead className="bg-zinc-50 text-zinc-500 font-bold"><tr><th className="px-3 py-2 text-left">項目</th><th className="px-3 py-2 text-right">前版</th><th className="px-3 py-2 text-right">新版</th><th className="px-3 py-2 text-right">差額</th></tr></thead>
+                                        <tbody>
+                                            {totalRows(diff, showDesign).map(([label, a, b], i, arr) => (
+                                                <tr key={label} className={`border-t border-zinc-100 ${i === arr.length - 1 ? 'font-bold bg-amber-50/50' : ''}`}>
+                                                    <td className="px-3 py-1.5">{label}</td>
+                                                    <td className="px-3 py-1.5 text-right">{fmtMoney(a)}</td>
+                                                    <td className="px-3 py-1.5 text-right">{fmtMoney(b)}</td>
+                                                    <td className="px-3 py-1.5 text-right font-bold" style={{ color: deltaColor(b - a) }}>{fmtDelta(b - a)}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
                                 </div>
                             </div>
 
                             <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-2xs overflow-hidden">
                                 <div className="px-4 py-2.5 border-b border-zinc-100 text-xs font-bold text-zinc-700">各工程分頁報價變動</div>
                                 <div className="overflow-x-auto">
-                                    <table className="w-full text-xs text-left min-w-[480px]">
+                                    <table className="w-full text-xs text-left min-w-[320px]">
                                         <thead className="bg-zinc-50 text-zinc-500 font-bold"><tr><th className="px-3 py-2">工程分頁</th><th className="px-3 py-2 text-right">前版</th><th className="px-3 py-2 text-right">新版</th><th className="px-3 py-2 text-right">差額</th></tr></thead>
                                         <tbody>
                                             {diff.sheets.map(s => (
@@ -1023,9 +1355,9 @@
                             </div>
 
                             <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-2xs overflow-hidden">
-                                <div className="px-4 py-2.5 border-b border-zinc-100 text-xs font-bold text-zinc-700">增減明細</div>
-                                <div className="overflow-x-auto">
-                                    <CompareTable diff={diff} internal={internal} editable={true} manualPairs={manualPairs} onPair={onPair} onUnpair={onUnpair} />
+                                <div className="px-4 py-2.5 border-b border-zinc-100 text-xs font-bold text-zinc-700">增減明細（含項次）</div>
+                                <div className={isPhone ? '' : 'overflow-x-auto'}>
+                                    <CompareTable diff={diff} internal={internal} editable={true} manualPairs={manualPairs} onPair={onPair} onUnpair={onUnpair} compact={isPhone} />
                                 </div>
                             </div>
                         </>
@@ -1033,6 +1365,160 @@
                 </div>
             );
         }
+
+        // ===== V4.13：手機 / 平板 工項卡片 =====
+        function ItemCard({ item, no, h, targetMargin }) {
+            const hid = !!item.hideInQuote;
+            const mg = QL.marginPct(item);
+            const lbl = 'block text-[10px] font-bold text-zinc-400 mb-0.5';
+            const inp = 'w-full border rounded-lg px-2.5 py-2 outline-none bg-white text-[16px] min-h-[40px]';
+            return (
+                <div data-item-card="1" className={`rounded-xl border p-3 ${hid ? 'bg-slate-100/80 border-slate-300' : 'bg-white border-zinc-200'}`}>
+                    <div className="flex items-start gap-2">
+                        <span className="mt-2 shrink-0 min-w-[1.75rem] text-center text-[11px] font-bold text-zinc-500 bg-zinc-100 rounded-md px-1 py-0.5">{no}</span>
+                        <AutoResizeTextarea value={item.name} onChange={e => h.change(item.id, 'name', e.target.value)} placeholder="項目名稱..." className="flex-1 min-w-0 border border-zinc-200 rounded-lg px-2.5 py-2 focus:border-zinc-800 font-medium text-[16px] whitespace-pre-wrap bg-white" />
+                        <button onClick={() => h.patch(item.id, { hideInQuote: item.hideInQuote ? undefined : true })} aria-label={hid ? '恢復顯示於報價單' : '隱藏於報價單'} className={`shrink-0 w-10 h-10 flex items-center justify-center rounded-lg border ${hid ? 'text-slate-700 bg-slate-200 border-slate-300' : 'text-zinc-500 border-zinc-200 bg-white'}`} title={hid ? '目前：隱藏於報價單（僅計成本）。點擊恢復' : '隱藏於報價單（僅計成本）'}>{hid ? <IconEyeOff /> : <IconEye />}</button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
+                        <div><span className={lbl}>分類</span><AutoResizeTextarea value={item.category} onChange={e => h.change(item.id, 'category', e.target.value)} placeholder="分類" className="w-full border border-zinc-200 rounded-lg px-2.5 py-2 focus:border-zinc-800 text-[16px] text-zinc-600 whitespace-pre-wrap bg-white" /></div>
+                        <div><span className={lbl}>廠商</span><AutoResizeTextarea value={item.provider} onChange={e => h.change(item.id, 'provider', e.target.value)} placeholder="廠商" className="w-full border border-zinc-200 rounded-lg px-2.5 py-2 focus:border-zinc-800 text-[16px] text-zinc-600 whitespace-pre-wrap bg-white" /></div>
+                    </div>
+                    <div className="mt-2"><span className={lbl}>報價備註（規格/尺寸）</span><AutoResizeTextarea value={item.note} onChange={e => h.change(item.id, 'note', e.target.value)} placeholder="規格/尺寸..." className="w-full border border-zinc-200 rounded-lg px-2.5 py-2 focus:border-zinc-800 text-[16px] text-zinc-500 whitespace-pre-wrap bg-white" /></div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2">
+                        <div><span className={lbl}>數量</span><input type="number" inputMode="decimal" value={item.quantity} onChange={e => h.change(item.id, 'quantity', parseFloat(e.target.value) || 0)} className={`${inp} text-right border-zinc-200 focus:border-zinc-800`} min="0" step="0.1" /></div>
+                        <div><span className={lbl}>單位</span><input type="text" value={item.unit} maxLength={20} onChange={e => h.change(item.id, 'unit', e.target.value)} className={`${inp} text-center border-zinc-200 focus:border-zinc-800`} /></div>
+                        <div>
+                            <span className={`${lbl} text-amber-800/70`}>單位成本</span>
+                            <input type="number" inputMode="decimal" value={item.unitCost} onChange={e => h.change(item.id, 'unitCost', parseFloat(e.target.value) || 0)} className={`${inp} text-right border-amber-200 bg-amber-50/50 text-amber-900 font-medium focus:border-amber-800`} min="0" step="100" />
+                        </div>
+                        <div>
+                            <span className={lbl}>單位報價</span>
+                            {hid
+                                ? <div className="min-h-[40px] flex items-center justify-center text-[12px] font-bold text-slate-500 bg-slate-100 border border-slate-200 rounded-lg">不報價</div>
+                                : <input type="number" inputMode="decimal" value={item.unitPrice} onChange={e => h.change(item.id, 'unitPrice', parseFloat(e.target.value) || 0)} className={`${inp} text-right border-zinc-300 font-bold text-zinc-900 focus:border-zinc-900`} min="0" step="1" />}
+                        </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 mt-2">
+                        <button onClick={() => h.toggleCost(item, !item.costDiff)} className={`px-3 min-h-[36px] rounded-lg border text-xs font-bold ${item.costDiff ? 'bg-amber-700 text-white border-amber-700' : 'text-amber-800 border-amber-300 bg-amber-50'}`} title="成本的數量／單位與報價不同時使用">成本</button>
+                        {item.costDiff && (
+                            <>
+                                <input type="number" inputMode="decimal" value={item.costQty} onChange={e => h.change(item.id, 'costQty', parseFloat(e.target.value) || 0)} className="w-20 border border-amber-200 bg-amber-50/60 rounded-lg px-2 py-1.5 text-right text-[16px] outline-none focus:border-amber-800" min="0" step="0.1" aria-label="成本數量" placeholder="數量" />
+                                <input type="text" value={item.costUnit || ''} maxLength={20} onChange={e => h.change(item.id, 'costUnit', e.target.value)} className="w-16 border border-amber-200 bg-amber-50/60 rounded-lg px-2 py-1.5 text-center text-[16px] outline-none focus:border-amber-800" aria-label="成本單位" placeholder="單位" />
+                                <span className="text-[11px] text-zinc-500">小計 {fmtMoney(QL.costTotal(item))}</span>
+                            </>
+                        )}
+                        {!hid && (
+                            <button onClick={() => h.patch(item.id, { autoPrice: item.autoPrice !== true })} className={`ml-auto px-3 min-h-[36px] rounded-lg border text-xs font-bold ${item.autoPrice === true ? 'text-emerald-700 border-emerald-300 bg-emerald-50' : 'text-zinc-500 border-zinc-200 bg-white'}`}>
+                                {item.autoPrice === true ? `⚡自動 ${targetMargin}%` : '✎手動'}
+                            </button>
+                        )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 mt-2 pt-2 border-t border-zinc-100">
+                        <div className="text-xs">
+                            <span className="text-zinc-400">小計 </span><b className="text-zinc-900">{hid ? '—' : fmtMoney(QL.priceTotal(item))}</b>
+                            {!hid && (
+                                <label className="ml-3 inline-flex items-center gap-1 bg-emerald-50/60 border border-emerald-200 rounded-lg px-2 py-1">
+                                    <span className="text-emerald-800 text-[10px] font-bold">毛利</span>
+                                    <input type="number" inputMode="decimal" value={mg === null ? '' : mg.toFixed(1)} onChange={e => h.margin(item.id, e.target.value)} className="w-14 text-right bg-transparent outline-none text-emerald-900 font-bold text-[16px]" min="0" max="99.9" step="0.1" placeholder="0.0" aria-label="毛利率" />
+                                    <span className="text-emerald-900 font-bold text-[11px]">%</span>
+                                </label>
+                            )}
+                        </div>
+                        <div className="flex items-center gap-1">
+                            {[['above', '向上插列', <IconInsertAbove />], ['below', '向下插列', <IconInsertBelow />]].map(([d, t, ic]) => (
+                                <button key={d} onClick={() => h.insert(item.id, d)} aria-label={t} title={t} className="w-10 h-10 flex items-center justify-center text-zinc-500 border border-zinc-200 rounded-lg bg-white active:bg-emerald-50">{ic}</button>
+                            ))}
+                            <button onClick={() => h.move(item.id, 'up')} aria-label="上移" title="上移" className="w-10 h-10 flex items-center justify-center text-zinc-500 border border-zinc-200 rounded-lg bg-white active:bg-zinc-100"><IconArrowUp /></button>
+                            <button onClick={() => h.move(item.id, 'down')} aria-label="下移" title="下移" className="w-10 h-10 flex items-center justify-center text-zinc-500 border border-zinc-200 rounded-lg bg-white active:bg-zinc-100"><IconArrowDown /></button>
+                            <button onClick={() => h.remove(item.id)} aria-label="刪除" title="刪除" className="w-10 h-10 flex items-center justify-center text-rose-500 border border-rose-200 rounded-lg bg-white active:bg-rose-50"><IconTrash2 /></button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function MobileItemList({ groups, h, targetMargin, sheetCost, sheetPrice, target, formatCurrency }) {
+            return (
+                <div className="space-y-4 mb-6">
+                    {groups.map(([catName, itemsInCat], catIdx) => (
+                        <div key={catName} className="space-y-2">
+                            <div className="flex items-center gap-2 bg-zinc-100 border border-zinc-200 rounded-xl px-3 py-1.5">
+                                <span className="text-xs font-bold text-zinc-500">{String.fromCharCode(65 + catIdx)}</span>
+                                <input type="text" defaultValue={catName} onBlur={e => h.renameGroup(catName, e.target.value)} onKeyDown={e => e.key === 'Enter' && e.target.blur()} className="flex-1 min-w-0 bg-transparent outline-none font-bold text-[16px] py-1" aria-label="分類群組名稱" />
+                            </div>
+                            {itemsInCat.map((item, i) => <ItemCard key={item.id} item={item} no={i + 1} h={h} targetMargin={targetMargin} />)}
+                        </div>
+                    ))}
+                    <button onClick={h.add} className="w-full flex items-center justify-center gap-1.5 min-h-[44px] bg-white border border-dashed border-zinc-400 text-zinc-700 rounded-xl font-bold text-sm"><IconPlus /> 新增工項</button>
+                    <div className="bg-white border border-zinc-200 rounded-xl p-3 text-xs space-y-1.5">
+                        <div className="flex justify-between text-amber-900 font-bold"><span>本頁成本小計</span><span>{formatCurrency(sheetCost)}</span></div>
+                        <div className="flex justify-between font-bold text-zinc-900"><span>本頁細項小計（報價）</span><span>{formatCurrency(sheetPrice)}</span></div>
+                        {target > 0 && (
+                            <div className="flex justify-between font-bold">
+                                <span className="text-zinc-600">目標預算 {formatCurrency(target)}</span>
+                                {target >= sheetPrice
+                                    ? <span className="text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded-md">🟢 餘額 {formatCurrency(target - sheetPrice)}</span>
+                                    : <span className="text-rose-800 bg-rose-100/80 px-2 py-0.5 rounded-md">🔴 超出 {formatCurrency(sheetPrice - target)}</span>}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        }
+
+        // ===== V4.13：匯入系統 Excel 視窗 =====
+        function ExcelImportModal({ imp, preview, onMode, onApplyInfo, onCancel, onConfirm }) {
+            if (!imp) return null;
+            const st = preview ? preview.stats : { added: 0, updated: 0, unchanged: 0, removed: 0 };
+            return (
+                <div className="fixed inset-0 bg-zinc-900/60 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 backdrop-blur-xs no-print">
+                    <div className="bg-white p-5 sm:p-7 max-w-xl w-full max-h-[92vh] flex flex-col shadow-2xl rounded-t-2xl sm:rounded-2xl border border-zinc-200">
+                        <div className="flex justify-between items-start mb-3 border-b border-zinc-100 pb-3 gap-3">
+                            <div className="min-w-0">
+                                <h2 className="text-lg font-bold text-zinc-900 flex items-center gap-2"><IconFileInput size={18} /> 匯入系統 Excel</h2>
+                                <p className="text-xs text-zinc-500 mt-0.5 break-all">{imp.fileName}</p>
+                            </div>
+                            <button onClick={onCancel} aria-label="關閉" className="text-zinc-400 hover:text-zinc-800 p-1 rounded-lg shrink-0"><IconX /></button>
+                        </div>
+                        <div className="flex-1 overflow-y-auto space-y-4 text-xs">
+                            <div className="bg-zinc-50 border border-zinc-200 rounded-xl p-3 space-y-1">
+                                <div><span className="text-zinc-400">專案名稱：</span><b>{imp.parsed.info.projectName || '（檔案未提供）'}</b></div>
+                                <div><span className="text-zinc-400">專案編號：</span>{imp.parsed.info.projectId || '—'}　<span className="text-zinc-400">日期：</span>{imp.parsed.info.date || '—'}</div>
+                                <div><span className="text-zinc-400">分頁／工項：</span><b>{imp.parsed.sheets.length}</b> 個分頁、<b>{imp.parsed.total}</b> 筆工項</div>
+                            </div>
+                            <div className="space-y-2">
+                                <label className={`flex items-start gap-2 p-3 rounded-xl border cursor-pointer ${imp.mode === 'merge' ? 'border-zinc-900 bg-zinc-50' : 'border-zinc-200'}`}>
+                                    <input type="radio" name="impmode" checked={imp.mode === 'merge'} onChange={() => onMode('merge')} className="mt-0.5 w-4 h-4" />
+                                    <span><b>合併套入（建議）</b><br /><span className="text-zinc-500">依工項 ID（或「分頁＋名稱」）更新既有工項，找不到的新增，目前系統內其他工項保留不動。</span></span>
+                                </label>
+                                <label className={`flex items-start gap-2 p-3 rounded-xl border cursor-pointer ${imp.mode === 'replace' ? 'border-rose-700 bg-rose-50/50' : 'border-zinc-200'}`}>
+                                    <input type="radio" name="impmode" checked={imp.mode === 'replace'} onChange={() => onMode('replace')} className="mt-0.5 w-4 h-4" />
+                                    <span><b>取代全部工項</b><br /><span className="text-zinc-500">以 Excel 內容覆蓋目前所有工項與分頁（目標預算、設計費、監管費設定保留）。</span></span>
+                                </label>
+                                <label className="flex items-center gap-2 px-1 cursor-pointer font-bold text-zinc-700">
+                                    <input type="checkbox" checked={imp.applyInfo} onChange={e => onApplyInfo(e.target.checked)} className="w-4 h-4" /> 同時套用專案編號／名稱／預算單／日期
+                                </label>
+                            </div>
+                            <div className="grid grid-cols-4 gap-2 text-center">
+                                <div className="rounded-lg bg-blue-50 border border-blue-200 p-2"><div className="text-[10px] text-blue-700 font-bold">新增</div><div className="text-base font-black text-blue-700">{st.added}</div></div>
+                                <div className="rounded-lg bg-amber-50 border border-amber-200 p-2"><div className="text-[10px] text-amber-700 font-bold">更新</div><div className="text-base font-black text-amber-700">{st.updated}</div></div>
+                                <div className="rounded-lg bg-zinc-50 border border-zinc-200 p-2"><div className="text-[10px] text-zinc-500 font-bold">無變動</div><div className="text-base font-black text-zinc-600">{st.unchanged}</div></div>
+                                <div className="rounded-lg bg-rose-50 border border-rose-200 p-2"><div className="text-[10px] text-rose-700 font-bold">移除</div><div className="text-base font-black text-rose-700">{st.removed}</div></div>
+                            </div>
+                        </div>
+                        <div className="mt-4 flex justify-end gap-2.5 pt-3 border-t border-zinc-100">
+                            <button onClick={onCancel} className="px-4 py-2.5 bg-zinc-100 text-zinc-700 rounded-lg text-xs font-bold hover:bg-zinc-200 transition">取消</button>
+                            <button onClick={onConfirm} className="px-4 py-2.5 bg-zinc-900 text-white rounded-lg text-xs font-bold hover:bg-black transition">套入報價</button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
 
         // ===== V4.12 新增：廠商分類總成本報價頁面 =====
         function VendorView({ items, categories, onExcel, busy }) {
@@ -1223,6 +1709,10 @@
             const [manualPairs, setManualPairs] = useState({});
             const [cmpInternal, setCmpInternal] = useState(false);
             const [cmpShowSame, setCmpShowSame] = useState(false);
+            const [cmpShowDesign, setCmpShowDesign] = useState(true);
+            const [excelImport, setExcelImport] = useState(null);
+            const excelInputRef = useRef(null);
+            const isDesktop = useIsDesktop();
             const prevInputRef = useRef(null); 
 
             useEffect(() => {
@@ -1918,12 +2408,62 @@
                     return QL.buildDiff({
                         prev: prevData.project,
                         cur: { items, categories, managementFeeRate, designFee, includeTax },
-                        includeInternal: cmpInternal, manualPairs, showUnchanged: cmpShowSame
+                        includeInternal: cmpInternal, manualPairs, showUnchanged: cmpShowSame, includeDesign: cmpShowDesign
                     });
                 } catch (err) { console.error(err); return null; }
-            }, [prevData, items, categories, managementFeeRate, designFee, includeTax, cmpInternal, manualPairs, cmpShowSame]);
+            }, [prevData, items, categories, managementFeeRate, designFee, includeTax, cmpInternal, manualPairs, cmpShowSame, cmpShowDesign]);
 
             const baseName = () => QL.safeFileName(projectInfo.projectName);
+
+            // ===== V4.13：匯入系統 Excel =====
+            const excelPreview = useMemo(() => {
+                if (!excelImport) return null;
+                try { return QL.mergeImported({ items, categories }, excelImport.parsed, excelImport.mode); } catch (err) { console.error(err); return null; }
+            }, [excelImport, items, categories]);
+
+            const readFileBuffer = (file) => new Promise((resolve, reject) => {
+                const r = new FileReader();
+                r.onload = () => resolve(r.result);
+                r.onerror = () => reject(new Error('讀取檔案失敗'));
+                r.readAsArrayBuffer(file);
+            });
+
+            const handlePickExcel = async (e) => {
+                const file = e.target.files && e.target.files[0];
+                e.target.value = null;
+                if (!file) return;
+                if (!window.ExcelJS) return alert('Excel 引擎（ExcelJS）尚未載入完成，請確認網路連線後再試。');
+                if (!/\.xlsx$/i.test(file.name)) return alert('請選擇系統匯出的 .xlsx 檔案（若為 .xls 請先另存為 .xlsx）。');
+                if (file.size > QL.LIMITS.MAX_FILE_BYTES) return alert('檔案過大（上限 10 MB）。');
+                try {
+                    const parsed = await QL.readSystemWorkbook(window.ExcelJS, await readFileBuffer(file));
+                    if (!parsed.sheets.length) throw new Error('找不到系統格式的分頁。請使用「系統 Excel（原格式）」匯出的檔案。');
+                    if (!parsed.total) throw new Error('檔案內沒有任何工項資料。');
+                    setExcelImport({ fileName: file.name, parsed, mode: 'merge', applyInfo: true });
+                } catch (err) { console.error(err); alert('匯入失敗：' + ((err && err.message) || '檔案格式不符')); }
+            };
+
+            const confirmExcelImport = () => {
+                const imp = excelImport;
+                if (!imp) return;
+                if (imp.mode === 'replace' && !window.confirm(`將以 Excel 內容取代目前全部 ${items.length} 筆工項，此動作無法復原（建議先下載 JSON 備份）。確定要繼續嗎？`)) return;
+                const res = QL.mergeImported({ items, categories }, imp.parsed, imp.mode);
+                setItems(res.items);
+                if (res.categories.length > 0) {
+                    setCategories(res.categories);
+                    if (!res.categories.includes(activeSheet)) setActiveSheet(res.categories[0]);
+                }
+                if (imp.applyInfo) {
+                    const inf = imp.parsed.info;
+                    setProjectInfo(p => ({ ...p, ...(inf.projectId ? { projectId: inf.projectId } : {}), ...(inf.projectName ? { projectName: inf.projectName } : {}), ...(inf.budgetTitle ? { budgetTitle: inf.budgetTitle } : {}), ...(inf.date ? { date: inf.date } : {}) }));
+                }
+                setManualPairs({});
+                setExcelImport(null);
+                alert(`✅ 匯入完成：新增 ${res.stats.added}、更新 ${res.stats.updated}、無變動 ${res.stats.unchanged}` + (imp.mode === 'replace' ? `、移除 ${res.stats.removed}` : '') + ' 筆工項。');
+            };
+
+            // E. 手機／平板卡片模式的操作集合
+            const itemHandlers = { change: handleItemChange, patch: patchItem, margin: handleMarginChange, toggleCost: handleToggleCostDiff, insert: handleInsertItem, move: handleMoveItem, remove: handleRemoveItem, renameGroup: handleCategoryNameChange, add: handleAddItem };
 
             const triggerPrint = (mode, docTitle) => {
                 setPrintMode(mode);
@@ -1998,7 +2538,7 @@
             const formatCurrency = (num) => new Intl.NumberFormat('zh-TW', { style: 'currency', currency: 'TWD', minimumFractionDigits: 0 }).format(num || 0);
 
             return (
-                <div className="min-h-screen px-4 py-6 md:px-8 lg:px-12 print-container w-full max-w-[1600px] mx-auto relative">
+                <div className="min-h-screen px-3 sm:px-4 pt-4 pb-24 md:pt-6 md:pb-8 md:px-8 lg:px-12 print-container w-full max-w-[1600px] mx-auto relative">
                     
                     {/* 廠商報價智能匯入 Modal */}
                     {isVendorModalOpen && (
@@ -2156,10 +2696,15 @@
                         </div>
                     )}
 
+                    <ExcelImportModal imp={excelImport} preview={excelPreview}
+                        onMode={m => setExcelImport(x => (x ? { ...x, mode: m } : x))}
+                        onApplyInfo={v => setExcelImport(x => (x ? { ...x, applyInfo: v } : x))}
+                        onCancel={() => setExcelImport(null)} onConfirm={confirmExcelImport} />
+
                     {/* 🌟 頂部抬頭：置中視覺與 Google 雲端按鈕 */}
                     <header className="pt-6 pb-2 mb-6 relative no-print">
                         {/* 右上角 Google 雲端狀態與登入 */}
-                        <div className="absolute top-4 right-0 flex items-center gap-2">
+                        <div className="relative lg:absolute lg:top-4 lg:right-0 flex flex-wrap items-center justify-end gap-2 mb-3 lg:mb-0">
                             <div className="flex items-center gap-1.5 px-3 py-1 bg-white rounded-full text-xs font-medium border border-zinc-200 shadow-2xs">
                                 <IconCloud className={googleAccessToken ? 'text-emerald-500' : 'text-zinc-400'} />
                                 <span className="text-zinc-500 tracking-wider">{googleAccessToken ? '雲端已連線' : '未連線'}</span>
@@ -2176,19 +2721,15 @@
                         <div className="text-center">
                             <h1 className="text-3xl md:text-4xl tracking-[0.25em] font-medium text-zinc-900 uppercase">INTOCANAAN DESIGN</h1>
                             <div className="w-10 h-[2px] bg-zinc-900 mx-auto mt-4 mb-3"></div>
-                            <p className="text-zinc-500 text-xs tracking-[0.15em] font-medium">工程預算系統 V4.12</p>
+                            <p className="text-zinc-500 text-xs tracking-[0.15em] font-medium">工程預算系統 V4.13</p>
                         </div>
                     </header>
 
-                    {/* V4.12 檢視切換 */}
-                    <div className="flex flex-wrap items-center gap-1.5 mb-4 no-print">
-                        {[['edit', '📝 報價編輯'], ['vendor', '🏭 廠商成本'], ['compare', '🔀 版本比對']].map(([k, label]) => (
-                            <button key={k} onClick={() => setView(k)} className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition ${view === k ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50'}`}>{label}</button>
-                        ))}
-                    </div>
+                    {/* V4.13 頁面切換（SVG 圖示）*/}
+                    <ViewSwitcher view={view} setView={setView} />
 
                     {/* 控制工具列 */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 mb-6 no-print border-b border-zinc-200 pb-4">
+                    <div className="tb flex flex-wrap items-center justify-between gap-3 mb-6 no-print border-b border-zinc-200 pb-4">
                         <div className="flex flex-wrap items-center gap-2">
                             <input type="file" ref={csvInputRef} onChange={handleImportAllocationCSV} className="hidden" accept=".csv" />
                             <button onClick={() => csvInputRef.current.click()} className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-800/10 text-amber-900 border border-amber-800/20 rounded-lg hover:bg-amber-800/20 text-xs font-bold transition shadow-2xs" title="匯入前期規劃之預算分配">
@@ -2220,8 +2761,9 @@
 
                             <div className="h-4 w-[1px] bg-zinc-300 mx-1 hidden sm:block"></div>
 
-                            <button onClick={handleExportExcel} className="p-2 bg-zinc-900 text-white rounded-lg hover:bg-black transition shadow-2xs" title="匯出系統 Excel 報表">
-                                <IconFileSpreadsheet />
+                            <input type="file" ref={excelInputRef} onChange={handlePickExcel} className="hidden" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                            <button onClick={() => excelInputRef.current && excelInputRef.current.click()} className="p-2 bg-zinc-900 text-white rounded-lg hover:bg-black transition shadow-2xs" title="匯入系統 Excel 檔，套入報價內容" aria-label="匯入系統 Excel">
+                                <IconFileInput />
                             </button>
                             <button onClick={() => triggerPrint('quote', `${baseName()}_正式報價單`)} className="p-2 bg-zinc-800 text-white rounded-lg hover:bg-zinc-900 transition shadow-2xs" title="列印正式報價單">
                                 <IconPrinter />
@@ -2503,12 +3045,8 @@
                             <table className="w-full mb-4 text-xs">
                                 <thead><tr><th className="text-left">項目</th><th className="text-right">前版</th><th className="text-right">新版</th><th className="text-right">差額</th></tr></thead>
                                 <tbody>
-                                    {[['未稅工程總計', cmpDiff.prevTotals.netTotalPrice, cmpDiff.curTotals.netTotalPrice],
-                                      ['工程監管費', cmpDiff.prevTotals.managementFee, cmpDiff.curTotals.managementFee],
-                                      ['設計費', cmpDiff.prevTotals.designFee, cmpDiff.curTotals.designFee],
-                                      ['營業稅', cmpDiff.prevTotals.tax, cmpDiff.curTotals.tax],
-                                      ['總預算金額', cmpDiff.prevTotals.grossTotal, cmpDiff.curTotals.grossTotal]].map(([label, a, b], i) => (
-                                        <tr key={label} className={i === 4 ? 'font-bold' : ''}>
+                                    {totalRows(cmpDiff, cmpShowDesign).map(([label, a, b], i, arr) => (
+                                        <tr key={label} className={i === arr.length - 1 ? 'font-bold' : ''}>
                                             <td>{label}</td><td className="text-right">{fmtMoney(a)}</td><td className="text-right">{fmtMoney(b)}</td>
                                             <td className="text-right font-bold" style={{ color: deltaColor(b - a) }}>{fmtDelta(b - a)}</td>
                                         </tr>
@@ -2524,7 +3062,7 @@
                     {view === 'edit' && (
                     <div className="no-print">
                         {/* 分頁頁籤 */}
-                        <div className="flex flex-wrap items-center gap-1.5 pb-3 mb-4 border-b border-zinc-200">
+                        <div className="flex flex-nowrap md:flex-wrap items-center gap-1.5 pt-2 pb-3 mb-4 border-b border-zinc-200 overflow-x-auto md:overflow-visible scrollbar-hide">
                             {categories.map((category, idx) => {
                                 const count = items.filter(i => i.sheetName === category).length;
                                 const isActive = activeSheet === category;
@@ -2535,7 +3073,7 @@
 
                                 return (
                                     <div key={category} 
-                                        className={`group relative flex items-center px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer border
+                                        className={`group relative shrink-0 whitespace-nowrap flex items-center px-3 py-2 md:py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer border
                                             ${isActive ? 'border-zinc-900 bg-zinc-900 text-white shadow-2xs' : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'}`}
                                         onClick={() => setActiveSheet(category)}
                                     >
@@ -2585,6 +3123,12 @@
                             </button>
                         </div>
 
+                        {!isDesktop && (
+                            <MobileItemList groups={groupedActiveItems} h={itemHandlers} targetMargin={targetMargin}
+                                sheetCost={activeSheetTotalCost} sheetPrice={activeSheetTotalPrice}
+                                target={targetBudgets[activeSheet] || 0} formatCurrency={formatCurrency} />
+                        )}
+                        {isDesktop && (<>
                         {/* 主編輯表格 */}
                         <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-2xs overflow-hidden mb-6">
                             <div className="overflow-x-auto">
@@ -2663,22 +3207,19 @@
                                                             <td className="px-3 py-1.5"><input type="number" value={item.quantity} onChange={e => handleItemChange(item.id, 'quantity', parseFloat(e.target.value) || 0)} className="w-full text-right border border-zinc-200/80 rounded-lg px-2 py-1 outline-none focus:border-zinc-800 bg-white" min="0" step="0.1" /></td>
                                                             <td className="px-3 py-1.5"><input type="text" value={item.unit} maxLength={20} onChange={e => handleItemChange(item.id, 'unit', e.target.value)} className="w-full text-center border border-zinc-200/80 rounded-lg px-1 py-1 outline-none focus:border-zinc-800 bg-white" /></td>
 
-                                                            {/* 單位成本 + 成本數量/單位（V4.12）*/}
-                                                            <td className="px-3 py-1.5 min-w-[150px]">
+                                                            {/* 單位成本 + 「成本」按鈕（V4.13）*/}
+                                                            <td className="px-3 py-1.5 min-w-[170px] align-top">
                                                                 <input type="number" value={item.unitCost} onChange={e => handleItemChange(item.id, 'unitCost', parseFloat(e.target.value) || 0)} className="w-full text-right border border-amber-200/80 bg-amber-50/50 rounded-lg px-2 py-1 outline-none focus:border-amber-800 text-amber-900 font-medium" min="0" step="100" title={item.costDiff ? `每 ${item.costUnit || '成本單位'} 的成本` : '單位成本'} />
-                                                                {item.costDiff ? (
-                                                                    <div className="mt-1">
-                                                                        <div className="flex items-center gap-1 text-[10px] text-amber-900">
-                                                                            <span className="shrink-0">成本量</span>
-                                                                            <input type="number" value={item.costQty} onChange={e => handleItemChange(item.id, 'costQty', parseFloat(e.target.value) || 0)} className="w-14 text-right border border-amber-200 bg-amber-50/60 rounded px-1 py-0.5 outline-none focus:border-amber-800" min="0" step="0.1" title="成本數量" />
-                                                                            <input type="text" value={item.costUnit || ''} maxLength={20} onChange={e => handleItemChange(item.id, 'costUnit', e.target.value)} placeholder="單位" className="w-10 text-center border border-amber-200 bg-amber-50/60 rounded px-1 py-0.5 outline-none focus:border-amber-800" title="成本單位" />
-                                                                            <button onClick={() => handleToggleCostDiff(item, false)} className="text-zinc-400 hover:text-rose-600 px-0.5" title="還原為與報價相同的數量／單位">✕</button>
-                                                                        </div>
-                                                                        <div className="text-[10px] text-zinc-400 text-right mt-0.5">成本小計 {formatCurrency(QL.costTotal(item))}</div>
-                                                                    </div>
-                                                                ) : (
-                                                                    <button onClick={() => handleToggleCostDiff(item, true)} className="mt-1 text-[10px] text-amber-800/70 hover:text-amber-900 underline decoration-dotted" title="成本與報價的計算單位不同時使用">成本單位不同？</button>
-                                                                )}
+                                                                <div className="mt-1 flex items-center justify-end gap-1">
+                                                                    {item.costDiff && (
+                                                                        <>
+                                                                            <input type="number" value={item.costQty} onChange={e => handleItemChange(item.id, 'costQty', parseFloat(e.target.value) || 0)} className="w-16 text-right text-[11px] border border-amber-200 bg-amber-50/60 rounded px-1 py-0.5 outline-none focus:border-amber-800" min="0" step="0.1" title="成本數量" placeholder="數量" />
+                                                                            <input type="text" value={item.costUnit || ''} maxLength={20} onChange={e => handleItemChange(item.id, 'costUnit', e.target.value)} className="w-12 text-center text-[11px] border border-amber-200 bg-amber-50/60 rounded px-1 py-0.5 outline-none focus:border-amber-800" title="成本單位" placeholder="單位" />
+                                                                        </>
+                                                                    )}
+                                                                    <button onClick={() => handleToggleCostDiff(item, !item.costDiff)} className={`shrink-0 px-2 py-0.5 rounded-md border text-[11px] font-bold leading-tight ${item.costDiff ? 'bg-amber-700 text-white border-amber-700' : 'text-amber-800 border-amber-300 bg-amber-50 hover:bg-amber-100'}`} title={item.costDiff ? '成本數量／單位與報價不同（點擊還原為與報價相同）' : '成本的數量／單位與報價不同時，點此另外設定'}>成本</button>
+                                                                </div>
+                                                                {item.costDiff && <div className="text-[10px] text-zinc-400 text-right mt-0.5">成本小計 {formatCurrency(QL.costTotal(item))}</div>}
                                                             </td>
 
                                                             {/* 單位報價 + 自動/手動（V4.12）*/}
@@ -2765,6 +3306,8 @@
                             </div>
                         </div>
 
+                        </>)}
+
                         {/* 🌟 總計與成本儀表板：改為質感灰底與深黑數據呈顯 */}
                         <div className="bg-zinc-200/60 border border-zinc-300 text-zinc-900 rounded-2xl p-6 flex flex-col md:flex-row justify-between items-end gap-6 shadow-2xs mb-8">
                             <div className="w-full md:w-auto space-y-2 text-xs text-zinc-600">
@@ -2809,7 +3352,7 @@
 
                     {view === 'compare' && (
                         <CompareView
-                            prevData={prevData} diff={cmpDiff} internal={cmpInternal} showSame={cmpShowSame}
+                            prevData={prevData} diff={cmpDiff} internal={cmpInternal} showSame={cmpShowSame} showDesign={cmpShowDesign} onShowDesign={setCmpShowDesign}
                             onInternal={setCmpInternal} onShowSame={setCmpShowSame}
                             onPick={() => prevInputRef.current && prevInputRef.current.click()}
                             onClear={() => { setPrevData(null); setManualPairs({}); }}
