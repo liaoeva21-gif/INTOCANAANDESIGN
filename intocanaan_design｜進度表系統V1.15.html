@@ -2,7 +2,7 @@
 <html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     <title>INTOCANAAN DESIGN | 工程進度與施工日曆管理系統</title>
     
     <!-- 載入 Tailwind CSS -->
@@ -18,15 +18,32 @@
 
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700;900&display=swap');
-        body { font-family: 'Noto Sans TC', 'Helvetica Neue', Arial, sans-serif; }
+        
+        html, body {
+            font-family: 'Noto Sans TC', 'Helvetica Neue', Arial, sans-serif;
+            max-width: 100%;
+            overflow-x: hidden;
+            -webkit-tap-highlight-color: transparent;
+        }
         
         .monochrome-border { border: 1px solid #e5e7eb; }
         
         /* 隱藏捲軸但可滾動 */
         .no-scrollbar::-webkit-scrollbar { display: none; }
         .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        /* 細緻自訂捲軸（方便平板與手機滑動辨識） */
+        .custom-scrollbar::-webkit-scrollbar { height: 6px; width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #f3f4f6; border-radius: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #9ca3af; }
         
-        input[type="range"] { accent-color: black; }
+        /* 觸控友善進度滑桿 */
+        input[type="range"] {
+            accent-color: black;
+            height: 24px;
+            cursor: pointer;
+        }
         
         /* 甘特圖背景網格 */
         .gantt-grid {
@@ -54,12 +71,26 @@
                 padding: 0 !important;
                 margin: 0 !important;
                 width: 100% !important;
+                max-width: none !important;
+                overflow: visible !important;
                 -webkit-print-color-adjust: exact !important;
                 print-color-adjust: exact !important;
             }
 
             .no-print { 
                 display: none !important; 
+            }
+
+            /* 確保列印時不受手機版橫向捲動與凍結欄位樣式干擾 */
+            .print-reset-scroll {
+                overflow: visible !important;
+                min-width: 0 !important;
+                width: 100% !important;
+            }
+
+            .print-reset-sticky {
+                position: static !important;
+                box-shadow: none !important;
             }
 
             /* 預設在列印時隱藏兩個區域 */
@@ -78,7 +109,7 @@
                 display: block !important;
             }
 
-            /* 🌟 一月一頁 A4 橫向 (297mm x 210mm) 精準不裁切容器 */
+            /* 一月一頁 A4 橫向 (297mm x 210mm) 精準不裁切容器 */
             .pdf-month-page {
                 width: 297mm !important;
                 height: 210mm !important;
@@ -108,7 +139,7 @@
         }
     </style>
 </head>
-<body class="bg-gray-50 text-gray-900 min-h-screen py-8 px-4 md:px-12">
+<body class="bg-gray-50 text-gray-900 min-h-screen py-4 md:py-8 px-2.5 sm:px-4 md:px-12">
 
     <div id="root"></div>
 
@@ -150,10 +181,11 @@
         
         // 安全無時區誤差的日期計算輔助
         const parseLocalDate = (str) => {
-            if (!str) return null;
+            if (!str || typeof str !== 'string') return null;
             const parts = str.split('-');
             if (parts.length !== 3) return null;
-            return new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
+            const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+            return isNaN(d.getTime()) ? null : d;
         };
 
         const formatLocalDate = (dateObj) => {
@@ -214,10 +246,50 @@
             if (!end) return `${s} - 進行中`;
             
             const eParts = end.split('-');
-            if(eParts.length === 3) {
+            if (eParts.length === 3) {
                  return `${s} - ${eParts[1]}/${eParts[2]}`;
             }
             return `${s} - ${end}`;
+        };
+
+        // 匯入資料結構安全驗證（維持原始欄位不變）
+        const validateAndApplyPayload = (parsed, setProjectInfo, setTasks, setInspections) => {
+            if (!parsed || typeof parsed !== 'object') {
+                throw new Error("無效的專案資料結構");
+            }
+            if (parsed.projectInfo && typeof parsed.projectInfo === 'object') {
+                setProjectInfo(prev => ({
+                    id: typeof parsed.projectInfo.id === 'string' ? parsed.projectInfo.id : prev.id,
+                    name: typeof parsed.projectInfo.name === 'string' ? parsed.projectInfo.name : prev.name,
+                    manager: typeof parsed.projectInfo.manager === 'string' ? parsed.projectInfo.manager : prev.manager,
+                    updatedAt: typeof parsed.projectInfo.updatedAt === 'string' ? parsed.projectInfo.updatedAt : prev.updatedAt
+                }));
+            }
+            if (Array.isArray(parsed.tasks)) {
+                setTasks(parsed.tasks.map(t => ({
+                    id: t.id || generateId(),
+                    name: typeof t.name === 'string' ? t.name : '',
+                    category: typeof t.category === 'string' ? t.category : '工程階段',
+                    estStart: typeof t.estStart === 'string' ? t.estStart : '',
+                    estEnd: typeof t.estEnd === 'string' ? t.estEnd : '',
+                    estDays: Number.isFinite(Number(t.estDays)) ? Number(t.estDays) : calculateWorkingDays(t.estStart, t.estEnd),
+                    actStart: typeof t.actStart === 'string' ? t.actStart : '',
+                    actEnd: typeof t.actEnd === 'string' ? t.actEnd : '',
+                    progress: Math.min(100, Math.max(0, Number(t.progress) || 0))
+                })));
+            }
+            if (Array.isArray(parsed.inspections)) {
+                setInspections(parsed.inspections.map(i => ({
+                    id: i.id || generateId(),
+                    date: typeof i.date === 'string' ? i.date : getTodayDate(),
+                    title: typeof i.title === 'string' ? i.title : '',
+                    type: typeof i.type === 'string' ? i.type : '現場會勘',
+                    inspector: typeof i.inspector === 'string' ? i.inspector : '',
+                    status: typeof i.status === 'string' ? i.status : '待會勘',
+                    notes: typeof i.notes === 'string' ? i.notes : '',
+                    taskId: typeof i.taskId === 'string' ? i.taskId : ''
+                })));
+            }
         };
 
         function App() {
@@ -230,7 +302,7 @@
                 updatedAt: getTodayDate()
             });
 
-            const initialTasks = [
+            const initialTasks = useMemo(() => [
                 { id: generateId(), name: "設計提案與平面配置", category: "設計階段", estStart: "2026-07-01", estEnd: "2026-07-10", actStart: "2026-07-02", actEnd: "2026-07-11", progress: 100 },
                 { id: generateId(), name: "3D渲染與細部圖說", category: "設計階段", estStart: "2026-07-12", estEnd: "2026-07-25", actStart: "2026-07-12", actEnd: "", progress: 60 },
                 { id: generateId(), name: "保護與拆除工程", category: "工程階段", estStart: "2026-08-03", estEnd: "2026-08-07", actStart: "", actEnd: "", progress: 0 },
@@ -239,25 +311,26 @@
                 { id: generateId(), name: "木作天花與櫃體", category: "工程階段", estStart: "2026-08-31", estEnd: "2026-09-18", actStart: "", actEnd: "", progress: 0 },
                 { id: generateId(), name: "油漆粉刷與修補", category: "工程階段", estStart: "2026-09-21", estEnd: "2026-09-30", actStart: "", actEnd: "", progress: 0 },
                 { id: generateId(), name: "系統櫃與木地板安裝", category: "工程階段", estStart: "2026-10-01", estEnd: "2026-10-09", actStart: "", actEnd: "", progress: 0 }
-            ].map(t => ({ ...t, estDays: calculateWorkingDays(t.estStart, t.estEnd) }));
+            ].map(t => ({ ...t, estDays: calculateWorkingDays(t.estStart, t.estEnd) })), []);
 
             const [tasks, setTasks] = useState(initialTasks);
 
             // 會勘檢查節點資料狀態
-            const initialInspections = [
-                { id: generateId(), date: "2026-07-10", title: "設計定案會勘與簽約", type: "階段驗收", inspector: "王設計師", status: "已通過", notes: "確認平面配置圖與建材樣板選定", taskId: tasks[0].id },
-                { id: generateId(), date: "2026-08-03", title: "開工現場保護放樣檢查", type: "現場會勘", inspector: "李工務", status: "已通過", notes: "公共區域防護完成，確認拆除範圍牆體", taskId: tasks[2].id },
-                { id: generateId(), date: "2026-08-18", title: "水電管線壓降與迴路查驗", type: "現場會勘", inspector: "陳水電技師", status: "待會勘", notes: "確認專用迴路與排水坡度測試", taskId: tasks[3].id },
-                { id: generateId(), date: "2026-08-28", title: "泥作防水層測水查驗", type: "階段驗收", inspector: "李工務", status: "待會勘", notes: "浴室測水48小時無滲漏狀況確認", taskId: tasks[4].id }
-            ];
-
-            const [inspections, setInspections] = useState(initialInspections);
+            const [inspections, setInspections] = useState(() => [
+                { id: generateId(), date: "2026-07-10", title: "設計定案會勘與簽約", type: "階段驗收", inspector: "王設計師", status: "已通過", notes: "確認平面配置圖與建材樣板選定", taskId: initialTasks[0].id },
+                { id: generateId(), date: "2026-08-03", title: "開工現場保護放樣檢查", type: "現場會勘", inspector: "李工務", status: "已通過", notes: "公共區域防護完成，確認拆除範圍牆體", taskId: initialTasks[2].id },
+                { id: generateId(), date: "2026-08-18", title: "水電管線壓降與迴路查驗", type: "現場會勘", inspector: "陳水電技師", status: "待會勘", notes: "確認專用迴路與排水坡度測試", taskId: initialTasks[3].id },
+                { id: generateId(), date: "2026-08-28", title: "泥作防水層測水查驗", type: "階段驗收", inspector: "李工務", status: "待會勘", notes: "浴室測水48小時無滲漏狀況確認", taskId: initialTasks[4].id }
+            ]);
 
             // 日曆檢視的目前年月狀態
             const [currentCalendarDate, setCurrentCalendarDate] = useState(() => {
                 const today = new Date();
                 return { year: today.getFullYear(), month: today.getMonth() };
             });
+
+            // 手機/平板日曆點選日期狀態（方便觸控檢視單日完整行程）
+            const [selectedCalendarDate, setSelectedCalendarDate] = useState(getTodayDate());
 
             // 會勘編輯 Modal 狀態
             const [isInspectionModalOpen, setIsInspectionModalOpen] = useState(false);
@@ -291,12 +364,16 @@
                     }
                 };
                 
-                if (window.google && window.google.accounts) initGIS();
-                else {
-                    const googleScript = document.getElementById('google-gsi-client');
-                    if (googleScript) googleScript.addEventListener('load', initGIS);
+                const googleScript = document.getElementById('google-gsi-client');
+                if (window.google && window.google.accounts) {
+                    initGIS();
+                } else if (googleScript) {
+                    googleScript.addEventListener('load', initGIS);
                 }
-                return () => { isMounted = false; };
+                return () => {
+                    isMounted = false;
+                    if (googleScript) googleScript.removeEventListener('load', initGIS);
+                };
             }, []);
 
             const handleGoogleAuth = () => {
@@ -314,12 +391,15 @@
 
                 setIsUploading(true);
                 const fileName = `${projectInfo.name}_IntocanaanProgress.json`;
+                const safeQueryName = fileName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                const encodedQuery = encodeURIComponent(`name='${safeQueryName}' and trashed=false`);
                 const fileContent = JSON.stringify({ projectInfo, tasks, inspections }, null, 2);
 
                 try {
-                    const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=name='${fileName}' and trashed=false`, {
+                    const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodedQuery}`, {
                         headers: { Authorization: `Bearer ${googleAccessToken}` }
                     });
+                    if (!searchRes.ok) throw new Error("查詢雲端檔案失敗");
                     const searchData = await searchRes.json();
                     
                     const form = new FormData();
@@ -329,7 +409,7 @@
                     let uploadUrl = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
                     let method = 'POST'; 
                     if (searchData.files && searchData.files.length > 0) {
-                        uploadUrl = `https://www.googleapis.com/upload/drive/v3/files/${searchData.files[0].id}?uploadType=multipart`;
+                        uploadUrl = `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(searchData.files[0].id)}?uploadType=multipart`;
                         method = 'PATCH';
                     }
 
@@ -346,9 +426,11 @@
             const fetchDriveFiles = async () => {
                 setIsFetchingFiles(true);
                 try {
-                    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=name contains '_IntocanaanProgress.json' and trashed=false&fields=files(id, name, modifiedTime)&orderBy=modifiedTime desc`, {
+                    const encodedQuery = encodeURIComponent(`name contains '_IntocanaanProgress.json' and trashed=false`);
+                    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodedQuery}&fields=files(id, name, modifiedTime)&orderBy=modifiedTime desc`, {
                         headers: { Authorization: `Bearer ${googleAccessToken}` }
                     });
+                    if (!res.ok) throw new Error("讀取失敗");
                     const data = await res.json();
                     setCloudFiles(data.files || []);
                 } catch (error) {
@@ -363,14 +445,17 @@
 
             const loadDriveFile = async (fileId) => {
                 try {
-                    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, { headers: { Authorization: `Bearer ${googleAccessToken}` } });
+                    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, {
+                        headers: { Authorization: `Bearer ${googleAccessToken}` }
+                    });
+                    if (!res.ok) throw new Error("下載失敗");
                     const parsed = await res.json();
-                    if (parsed.projectInfo) setProjectInfo(parsed.projectInfo);
-                    if (parsed.tasks) setTasks(parsed.tasks);
-                    if (parsed.inspections) setInspections(parsed.inspections);
+                    validateAndApplyPayload(parsed, setProjectInfo, setTasks, setInspections);
                     setIsModalOpen(false);
                     alert("✅ 進度表與會勘紀錄載入成功！");
-                } catch (error) { alert("載入失敗。"); }
+                } catch (error) {
+                    alert("載入失敗，檔案格式不符或網路異常。");
+                }
             };
 
             const handleExportJSON = () => {
@@ -379,7 +464,7 @@
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = `${projectInfo.name}_進度表.json`;
+                a.download = `${projectInfo.name || '專案'}_進度表.json`;
                 a.click();
                 URL.revokeObjectURL(url);
             };
@@ -391,10 +476,10 @@
                 reader.onload = (event) => {
                     try {
                         const parsed = JSON.parse(event.target.result);
-                        if (parsed.projectInfo) setProjectInfo(parsed.projectInfo);
-                        if (parsed.tasks) setTasks(parsed.tasks);
-                        if (parsed.inspections) setInspections(parsed.inspections || []);
-                    } catch (err) { alert("JSON 檔案格式錯誤！"); }
+                        validateAndApplyPayload(parsed, setProjectInfo, setTasks, setInspections);
+                    } catch (err) {
+                        alert("JSON 檔案格式錯誤或結構不相容！");
+                    }
                 };
                 reader.readAsText(file, "UTF-8");
                 e.target.value = null;
@@ -428,7 +513,7 @@
                 const endMonth = new Date(maxDate.getFullYear(), maxDate.getMonth(), 1);
 
                 let guard = 0;
-                while (current <= endMonth && guard < 60) { // 最高上限防迴圈 5 年
+                while (current <= endMonth && guard < 60) {
                     list.push({
                         year: current.getFullYear(),
                         month: current.getMonth(),
@@ -453,13 +538,13 @@
             };
 
             const handleTaskChange = (id, field, value) => {
-                setTasks(tasks.map(t => {
+                setTasks(prevTasks => prevTasks.map(t => {
                     if (t.id !== id) return t;
                     let updated = { ...t, [field]: value };
                     
                     if (field === 'estStart' || field === 'estDays') {
                         if (updated.estStart && updated.estDays) {
-                            updated.estEnd = calculateEndDate(updated.estStart, parseInt(updated.estDays) || 1);
+                            updated.estEnd = calculateEndDate(updated.estStart, parseInt(updated.estDays, 10) || 1);
                         }
                     }
                     if (field === 'estEnd') {
@@ -475,23 +560,26 @@
                 const start = getTodayDate();
                 const days = 3;
                 const end = calculateEndDate(start, days);
-                setTasks([...tasks, { id: generateId(), name: "新增工項", category: "工程階段", estStart: start, estEnd: end, estDays: days, actStart: "", actEnd: "", progress: 0 }]);
+                setTasks(prev => [...prev, { id: generateId(), name: "新增工項", category: "工程階段", estStart: start, estEnd: end, estDays: days, actStart: "", actEnd: "", progress: 0 }]);
             };
             
             const handleRemoveTask = (id) => {
-                setTasks(tasks.filter(t => t.id !== id));
-                setInspections(inspections.map(insp => insp.taskId === id ? { ...insp, taskId: "" } : insp));
+                if (confirm("確定要刪除此工程項目嗎？")) {
+                    setTasks(prev => prev.filter(t => t.id !== id));
+                    setInspections(prev => prev.map(insp => insp.taskId === id ? { ...insp, taskId: "" } : insp));
+                }
             };
 
             const moveTask = (index, direction) => {
-                const newTasks = [...tasks];
-                if (direction === 'up' && index > 0) {
-                    [newTasks[index - 1], newTasks[index]] = [newTasks[index], newTasks[index - 1]];
-                    setTasks(newTasks);
-                } else if (direction === 'down' && index < newTasks.length - 1) {
-                    [newTasks[index], newTasks[index + 1]] = [newTasks[index + 1], newTasks[index]];
-                    setTasks(newTasks);
-                }
+                setTasks(prev => {
+                    const newTasks = [...prev];
+                    if (direction === 'up' && index > 0) {
+                        [newTasks[index - 1], newTasks[index]] = [newTasks[index], newTasks[index - 1]];
+                    } else if (direction === 'down' && index < newTasks.length - 1) {
+                        [newTasks[index], newTasks[index + 1]] = [newTasks[index + 1], newTasks[index]];
+                    }
+                    return newTasks;
+                });
             };
 
             // 會勘節點操作
@@ -518,18 +606,20 @@
                 if (!editingInspection.title.trim()) return alert("請填寫會勘名稱！");
                 if (!editingInspection.date) return alert("請選擇會勘日期！");
 
-                const exists = inspections.some(i => i.id === editingInspection.id);
-                if (exists) {
-                    setInspections(inspections.map(i => i.id === editingInspection.id ? editingInspection : i));
-                } else {
-                    setInspections([...inspections, editingInspection]);
-                }
+                setInspections(prev => {
+                    const exists = prev.some(i => i.id === editingInspection.id);
+                    if (exists) {
+                        return prev.map(i => i.id === editingInspection.id ? editingInspection : i);
+                    }
+                    return [...prev, editingInspection];
+                });
+                setSelectedCalendarDate(editingInspection.date);
                 setIsInspectionModalOpen(false);
             };
 
             const handleDeleteInspection = (id) => {
                 if (confirm("確定要刪除此會勘檢查節點嗎？")) {
-                    setInspections(inspections.filter(i => i.id !== id));
+                    setInspections(prev => prev.filter(i => i.id !== id));
                     setIsInspectionModalOpen(false);
                 }
             };
@@ -539,6 +629,7 @@
                 
                 const today = parseLocalDate(getTodayDate());
                 const estEnd = parseLocalDate(task.estEnd);
+                if (!estEnd) return { text: "未定", color: "text-gray-400" };
                 
                 if (task.progress >= 100) {
                     if (!task.actEnd) return { text: "已完成 (未填期)", color: "text-green-600" };
@@ -559,7 +650,7 @@
             };
 
             const timeline = useMemo(() => {
-                if (tasks.length === 0) return { start: getTodayDate(), end: getTodayDate(), totalDays: 1, months: [] };
+                if (tasks.length === 0) return { start: new Date(), end: new Date(), totalDays: 1, months: [] };
                 
                 let minDate = new Date("2099-12-31");
                 let maxDate = new Date("2000-01-01");
@@ -577,7 +668,7 @@
                 minDate.setDate(minDate.getDate() - 3);
                 maxDate.setDate(maxDate.getDate() + 3);
                 
-                const totalDays = diffDays(formatLocalDate(minDate), formatLocalDate(maxDate));
+                const totalDays = Math.max(1, diffDays(formatLocalDate(minDate), formatLocalDate(maxDate)));
                 const months = [];
                 let current = new Date(minDate);
                 let safetyCount = 0;
@@ -608,6 +699,7 @@
                 
                 const start = parseLocalDate(startDateStr);
                 let end = parseLocalDate(actualEndStr);
+                if (!start || !end) return { display: 'none' };
                 if (end < start) end = start;
 
                 const leftPct = (diffDays(formatLocalDate(timeline.start), formatLocalDate(start)) - 1) / timeline.totalDays * 100;
@@ -626,7 +718,7 @@
 
             const overallProgress = useMemo(() => {
                 if (tasks.length === 0) return 0;
-                const total = tasks.reduce((sum, t) => sum + parseInt(t.progress || 0), 0);
+                const total = tasks.reduce((sum, t) => sum + parseInt(t.progress || 0, 10), 0);
                 return Math.round(total / tasks.length);
             }, [tasks]);
 
@@ -678,14 +770,14 @@
                     if (!t.estStart || !t.estEnd) return false;
                     const s = parseLocalDate(t.estStart);
                     const e = parseLocalDate(t.estEnd);
-                    return dateObj >= s && dateObj <= e;
+                    return s && e && dateObj >= s && dateObj <= e;
                 });
 
                 const actActiveTasks = tasks.filter(t => {
                     if (!t.actStart) return false;
                     const s = parseLocalDate(t.actStart);
                     const e = t.actEnd ? parseLocalDate(t.actEnd) : parseLocalDate(getTodayDate());
-                    return dateObj >= s && dateObj <= e;
+                    return s && e && dateObj >= s && dateObj <= e;
                 });
 
                 const dayInspections = inspections.filter(i => i.date === dateStr);
@@ -693,34 +785,36 @@
                 return { estActiveTasks, actActiveTasks, dayInspections };
             };
 
+            const selectedDayEvents = useMemo(() => getEventsForDate(selectedCalendarDate), [selectedCalendarDate, tasks, inspections]);
+
             return (
                 <div className="max-w-[1400px] mx-auto print-container">
                     
                     {/* Google Drive Modal */}
                     {isModalOpen && (
-                        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm transition-opacity no-print">
-                            <div className="bg-white p-8 max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl rounded-xl border border-gray-200">
-                                <div className="flex justify-between items-center mb-6 border-b pb-4">
-                                    <h2 className="text-xl font-bold uppercase tracking-widest text-gray-900 flex items-center gap-2">
+                        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm transition-opacity no-print">
+                            <div className="bg-white p-5 sm:p-8 max-w-2xl w-full max-h-[88vh] flex flex-col shadow-2xl rounded-xl border border-gray-200">
+                                <div className="flex justify-between items-center mb-4 sm:mb-6 border-b pb-3 sm:pb-4">
+                                    <h2 className="text-base sm:text-xl font-bold uppercase tracking-wider sm:tracking-widest text-gray-900 flex items-center gap-2">
                                         <IconLibrary /> 雲端進度表庫 (Google Drive)
                                     </h2>
-                                    <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-900"><IconX /></button>
+                                    <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-900 p-1"><IconX /></button>
                                 </div>
-                                <div className="flex-1 overflow-y-auto space-y-3">
+                                <div className="flex-1 overflow-y-auto space-y-3 custom-scrollbar">
                                     {!googleAccessToken ? (
-                                        <div className="text-center py-10"><button onClick={handleGoogleAuth} className="px-6 py-2 bg-black text-white rounded shadow hover:bg-gray-800">點擊授權存取 Google Drive</button></div>
+                                        <div className="text-center py-10"><button onClick={handleGoogleAuth} className="px-6 py-2.5 bg-black text-white rounded-lg shadow hover:bg-gray-800 text-sm font-medium">點擊授權存取 Google Drive</button></div>
                                     ) : isFetchingFiles ? (
                                         <div className="text-center py-10 text-gray-400 flex flex-col items-center"><IconLoader className="w-6 h-6 animate-spin mb-2" /> 讀取中...</div>
                                     ) : cloudFiles.length === 0 ? (
                                         <div className="text-center py-10 text-gray-400">目前沒有儲存的進度表</div>
                                     ) : (
                                         cloudFiles.map(file => (
-                                            <div key={file.id} className="flex items-center justify-between p-4 border border-gray-200 hover:border-black rounded-lg transition-colors bg-gray-50">
-                                                <div className="flex-1 cursor-pointer" onClick={() => loadDriveFile(file.id)}>
-                                                    <h3 className="font-bold text-gray-900 text-lg mb-1">{file.name.replace('_IntocanaanProgress.json', '')}</h3>
+                                            <div key={file.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 border border-gray-200 hover:border-black rounded-lg transition-colors bg-gray-50">
+                                                <div className="flex-1 cursor-pointer min-w-0" onClick={() => loadDriveFile(file.id)}>
+                                                    <h3 className="font-bold text-gray-900 text-base sm:text-lg mb-1 truncate">{file.name.replace('_IntocanaanProgress.json', '')}</h3>
                                                     <p className="text-xs text-gray-500">最後更新：{new Date(file.modifiedTime).toLocaleString('zh-TW')}</p>
                                                 </div>
-                                                <button onClick={() => loadDriveFile(file.id)} className="px-4 py-2 bg-black text-white text-xs tracking-widest hover:bg-gray-800 rounded">載入</button>
+                                                <button onClick={() => loadDriveFile(file.id)} className="w-full sm:w-auto px-4 py-2 bg-black text-white text-xs tracking-widest hover:bg-gray-800 rounded font-bold shrink-0">載入</button>
                                             </div>
                                         ))
                                     )}
@@ -731,29 +825,29 @@
 
                     {/* 會勘節點 新增/編輯 Modal */}
                     {isInspectionModalOpen && editingInspection && (
-                        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm no-print">
-                            <div className="bg-white p-6 md:p-8 max-w-lg w-full rounded-xl shadow-2xl border border-gray-200">
-                                <div className="flex justify-between items-center mb-6 border-b pb-3">
-                                    <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm no-print">
+                            <div className="bg-white p-5 sm:p-8 max-w-lg w-full max-h-[90vh] overflow-y-auto rounded-xl shadow-2xl border border-gray-200 custom-scrollbar">
+                                <div className="flex justify-between items-center mb-5 border-b pb-3">
+                                    <h3 className="text-base sm:text-lg font-bold text-gray-900 flex items-center gap-2">
                                         <IconClipboardCheck /> {inspections.some(i => i.id === editingInspection.id) ? '編輯會勘檢查節點' : '新增會勘檢查節點'}
                                     </h3>
-                                    <button onClick={() => setIsInspectionModalOpen(false)} className="text-gray-400 hover:text-gray-900"><IconX /></button>
+                                    <button onClick={() => setIsInspectionModalOpen(false)} className="text-gray-400 hover:text-gray-900 p-1"><IconX /></button>
                                 </div>
 
                                 <div className="space-y-4 text-sm">
                                     <div>
                                         <label className="block font-bold text-gray-700 mb-1">會勘/檢查名稱 <span className="text-red-500">*</span></label>
-                                        <input type="text" value={editingInspection.title} onChange={e => setEditingInspection({...editingInspection, title: e.target.value})} placeholder="例如：泥作防水驗收、木作放樣對圖" className="w-full border border-gray-300 rounded p-2 outline-none focus:border-black" />
+                                        <input type="text" value={editingInspection.title} onChange={e => setEditingInspection({...editingInspection, title: e.target.value})} placeholder="例如：泥作防水驗收、木作放樣對圖" className="w-full border border-gray-300 rounded-lg p-2.5 text-base sm:text-sm outline-none focus:border-black" />
                                     </div>
 
-                                    <div className="grid grid-cols-2 gap-3">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                         <div>
                                             <label className="block font-bold text-gray-700 mb-1">會勘日期</label>
-                                            <input type="date" value={editingInspection.date} onChange={e => setEditingInspection({...editingInspection, date: e.target.value})} className="w-full border border-gray-300 rounded p-2 outline-none focus:border-black" />
+                                            <input type="date" value={editingInspection.date} onChange={e => setEditingInspection({...editingInspection, date: e.target.value})} className="w-full border border-gray-300 rounded-lg p-2.5 text-base sm:text-sm outline-none focus:border-black" />
                                         </div>
                                         <div>
                                             <label className="block font-bold text-gray-700 mb-1">節點類別</label>
-                                            <select value={editingInspection.type} onChange={e => setEditingInspection({...editingInspection, type: e.target.value})} className="w-full border border-gray-300 rounded p-2 outline-none focus:border-black">
+                                            <select value={editingInspection.type} onChange={e => setEditingInspection({...editingInspection, type: e.target.value})} className="w-full border border-gray-300 rounded-lg p-2.5 text-base sm:text-sm outline-none focus:border-black bg-white">
                                                 <option value="現場會勘">現場會勘</option>
                                                 <option value="階段驗收">階段驗收</option>
                                                 <option value="放樣確認">放樣確認</option>
@@ -763,14 +857,14 @@
                                         </div>
                                     </div>
 
-                                    <div className="grid grid-cols-2 gap-3">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                         <div>
                                             <label className="block font-bold text-gray-700 mb-1">會勘人員/人員</label>
-                                            <input type="text" value={editingInspection.inspector} onChange={e => setEditingInspection({...editingInspection, inspector: e.target.value})} placeholder="設計師、監工、屋主" className="w-full border border-gray-300 rounded p-2 outline-none focus:border-black" />
+                                            <input type="text" value={editingInspection.inspector} onChange={e => setEditingInspection({...editingInspection, inspector: e.target.value})} placeholder="設計師、監工、屋主" className="w-full border border-gray-300 rounded-lg p-2.5 text-base sm:text-sm outline-none focus:border-black" />
                                         </div>
                                         <div>
                                             <label className="block font-bold text-gray-700 mb-1">檢核狀態</label>
-                                            <select value={editingInspection.status} onChange={e => setEditingInspection({...editingInspection, status: e.target.value})} className="w-full border border-gray-300 rounded p-2 outline-none focus:border-black">
+                                            <select value={editingInspection.status} onChange={e => setEditingInspection({...editingInspection, status: e.target.value})} className="w-full border border-gray-300 rounded-lg p-2.5 text-base sm:text-sm outline-none focus:border-black bg-white">
                                                 <option value="待會勘">待會勘</option>
                                                 <option value="已通過">已通過</option>
                                                 <option value="待改善">待改善</option>
@@ -780,7 +874,7 @@
 
                                     <div>
                                         <label className="block font-bold text-gray-700 mb-1">關聯工程項目 (選填)</label>
-                                        <select value={editingInspection.taskId || ""} onChange={e => setEditingInspection({...editingInspection, taskId: e.target.value})} className="w-full border border-gray-300 rounded p-2 outline-none focus:border-black">
+                                        <select value={editingInspection.taskId || ""} onChange={e => setEditingInspection({...editingInspection, taskId: e.target.value})} className="w-full border border-gray-300 rounded-lg p-2.5 text-base sm:text-sm outline-none focus:border-black bg-white">
                                             <option value="">-- 無關聯 (獨立會勘) --</option>
                                             {tasks.map(t => (
                                                 <option key={t.id} value={t.id}>[{t.category}] {t.name}</option>
@@ -790,19 +884,19 @@
 
                                     <div>
                                         <label className="block font-bold text-gray-700 mb-1">會勘備註 / 待辦事項</label>
-                                        <textarea rows="3" value={editingInspection.notes} onChange={e => setEditingInspection({...editingInspection, notes: e.target.value})} placeholder="填寫會勘重點、改善事項或客戶特殊交代..." className="w-full border border-gray-300 rounded p-2 outline-none focus:border-black text-xs"></textarea>
+                                        <textarea rows="3" value={editingInspection.notes} onChange={e => setEditingInspection({...editingInspection, notes: e.target.value})} placeholder="填寫會勘重點、改善事項或客戶特殊交代..." className="w-full border border-gray-300 rounded-lg p-2.5 text-base sm:text-xs outline-none focus:border-black"></textarea>
                                     </div>
                                 </div>
 
-                                <div className="flex justify-between items-center mt-6 pt-4 border-t border-gray-200">
+                                <div className="flex flex-wrap justify-between items-center gap-2 mt-6 pt-4 border-t border-gray-200">
                                     {inspections.some(i => i.id === editingInspection.id) ? (
-                                        <button onClick={() => handleDeleteInspection(editingInspection.id)} className="px-3 py-1.5 text-xs text-red-600 hover:bg-red-50 rounded flex items-center gap-1 font-bold">
+                                        <button onClick={() => handleDeleteInspection(editingInspection.id)} className="px-3 py-2 text-xs text-red-600 hover:bg-red-50 rounded-lg flex items-center gap-1 font-bold">
                                             <IconTrash2 /> 刪除節點
                                         </button>
                                     ) : <div></div>}
-                                    <div className="flex gap-2">
-                                        <button onClick={() => setIsInspectionModalOpen(false)} className="px-4 py-2 border border-gray-300 text-gray-600 rounded text-xs font-bold hover:bg-gray-100">取消</button>
-                                        <button onClick={handleSaveInspection} className="px-5 py-2 bg-black text-white rounded text-xs font-bold hover:bg-gray-800 shadow">儲存會勘節點</button>
+                                    <div className="flex gap-2 ml-auto">
+                                        <button onClick={() => setIsInspectionModalOpen(false)} className="px-4 py-2 border border-gray-300 text-gray-600 rounded-lg text-xs font-bold hover:bg-gray-100">取消</button>
+                                        <button onClick={handleSaveInspection} className="px-5 py-2 bg-black text-white rounded-lg text-xs font-bold hover:bg-gray-800 shadow">儲存會勘節點</button>
                                     </div>
                                 </div>
                             </div>
@@ -810,63 +904,65 @@
                     )}
 
                     {/* 頂部品牌與控制列 (No Print) */}
-                    <div className="no-print mb-8">
-                        <header className="text-center pt-4 pb-4 relative">
-                            <h1 className="text-3xl tracking-[0.2em] font-light text-gray-900 uppercase">INTOCANAAN DESIGN</h1>
-                            <div className="w-12 h-[1px] bg-black mx-auto mt-4 mb-2"></div>
-                            <p className="text-gray-500 text-sm tracking-[0.2em] uppercase">Project Progress & Site Management</p>
-                            
-                            <div className="absolute top-4 right-0 flex gap-3">
-                                <div className="flex items-center gap-2 px-3 py-1 bg-white rounded-full text-xs font-medium border border-gray-200 shadow-sm">
+                    <div className="no-print mb-6 md:mb-8">
+                        <header className="text-center pt-1 md:pt-4 pb-4 relative">
+                            {/* 手機/平板改為獨立置頂列，電腦版維持右上角浮動，杜絕文字重疊 */}
+                            <div className="flex justify-end items-center gap-2 mb-3 md:mb-0 md:absolute md:top-4 md:right-0">
+                                <div className="flex items-center gap-1.5 px-3 py-1.5 bg-white rounded-full text-xs font-medium border border-gray-200 shadow-sm">
                                     <IconCloud className={googleAccessToken ? 'text-green-500' : 'text-gray-400'} />
                                     <span className="text-gray-500 tracking-wider">{googleAccessToken ? '雲端已連線' : '未連線'}</span>
                                 </div>
                                 {!googleAccessToken && (
-                                    <button onClick={handleGoogleAuth} className="px-4 py-1 bg-gray-100 border monochrome-border text-gray-700 rounded-full text-xs hover:bg-gray-200 transition shadow-sm">
+                                    <button onClick={handleGoogleAuth} className="px-3.5 py-1.5 bg-gray-100 border monochrome-border text-gray-700 rounded-full text-xs hover:bg-gray-200 transition shadow-sm font-medium">
                                         Google 授權登入
                                     </button>
                                 )}
                             </div>
+
+                            <h1 className="text-xl sm:text-2xl md:text-3xl tracking-[0.15em] md:tracking-[0.2em] font-light text-gray-900 uppercase">INTOCANAAN DESIGN</h1>
+                            <div className="w-12 h-[1px] bg-black mx-auto mt-3 md:mt-4 mb-2"></div>
+                            <p className="text-gray-500 text-xs sm:text-sm tracking-[0.15em] md:tracking-[0.2em] uppercase">Project Progress & Site Management</p>
                         </header>
 
                         {/* 頁籤切換 Bar */}
-                        <div className="flex justify-center mb-6">
-                            <div className="inline-flex bg-gray-200 p-1 rounded-xl shadow-inner border border-gray-300">
-                                <button onClick={() => setActiveTab('gantt')} className={`flex items-center gap-2 px-6 py-2 rounded-lg text-sm font-bold transition-all ${activeTab === 'gantt' ? 'bg-white text-black shadow-md' : 'text-gray-600 hover:text-black'}`}>
+                        <div className="flex justify-center mb-4 md:mb-6">
+                            <div className="flex w-full sm:w-auto bg-gray-200 p-1 rounded-xl shadow-inner border border-gray-300">
+                                <button onClick={() => setActiveTab('gantt')} className={`flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 sm:px-6 py-2.5 sm:py-2 rounded-lg text-xs sm:text-sm font-bold transition-all ${activeTab === 'gantt' ? 'bg-white text-black shadow-md' : 'text-gray-600 hover:text-black'}`}>
                                     <IconGantt /> 甘特圖與編輯明細
                                 </button>
-                                <button onClick={() => setActiveTab('calendar')} className={`flex items-center gap-2 px-6 py-2 rounded-lg text-sm font-bold transition-all ${activeTab === 'calendar' ? 'bg-white text-black shadow-md' : 'text-gray-600 hover:text-black'}`}>
+                                <button onClick={() => setActiveTab('calendar')} className={`flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 sm:px-6 py-2.5 sm:py-2 rounded-lg text-xs sm:text-sm font-bold transition-all ${activeTab === 'calendar' ? 'bg-white text-black shadow-md' : 'text-gray-600 hover:text-black'}`}>
                                     <IconCalendar /> 施工日曆與會勘管理
                                 </button>
                             </div>
                         </div>
 
-                        <div className="flex flex-wrap justify-center gap-2 mt-2">
-                            <div className="flex bg-white p-1 rounded-lg gap-1 border border-gray-200 shadow-sm">
+                        {/* 功能按鈕列：手機/平板採響應式多欄排列，桌面維持橫向排列 */}
+                        <div className="flex flex-col lg:flex-row justify-center items-stretch lg:items-center gap-2 mt-2">
+                            <div className="grid grid-cols-2 sm:flex bg-white p-1 rounded-lg gap-1 border border-gray-200 shadow-sm">
                                 <input type="file" ref={fileInputRef} onChange={handleImportJSON} className="hidden" accept=".json" />
-                                <button onClick={() => fileInputRef.current.click()} className="flex items-center gap-2 px-4 py-1.5 hover:bg-gray-100 text-sm font-medium transition text-gray-700 rounded"><IconFolderOpen /> 載入本機</button>
-                                <button onClick={handleExportJSON} className="flex items-center gap-2 px-4 py-1.5 hover:bg-gray-100 text-sm font-medium transition text-gray-700 rounded"><IconSave /> 本機存檔</button>
+                                <button onClick={() => fileInputRef.current.click()} className="flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 sm:py-1.5 hover:bg-gray-100 text-xs sm:text-sm font-medium transition text-gray-700 rounded"><IconFolderOpen /> 載入本機</button>
+                                <button onClick={handleExportJSON} className="flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 sm:py-1.5 hover:bg-gray-100 text-xs sm:text-sm font-medium transition text-gray-700 rounded border-l border-gray-100 sm:border-l-0"><IconSave /> 本機存檔</button>
                             </div>
-                            <div className="flex bg-gray-900 p-1 rounded-lg gap-1 shadow-sm">
-                                <button onClick={handleSaveToDrive} disabled={isUploading} className="flex items-center gap-2 px-4 py-1.5 hover:bg-gray-700 text-white text-sm font-medium transition rounded disabled:opacity-50">
+                            <div className="grid grid-cols-2 sm:flex bg-gray-900 p-1 rounded-lg gap-1 shadow-sm">
+                                <button onClick={handleSaveToDrive} disabled={isUploading} className="flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 sm:py-1.5 hover:bg-gray-700 text-white text-xs sm:text-sm font-medium transition rounded disabled:opacity-50">
                                     {isUploading ? <IconLoader /> : <IconCloudUpload />} 儲存雲端
                                 </button>
-                                <button onClick={openCloudModal} className="flex items-center gap-2 px-4 py-1.5 hover:bg-gray-700 text-white text-sm font-medium transition rounded border-l border-gray-700"><IconLibrary /> 雲端進度表</button>
+                                <button onClick={openCloudModal} className="flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 sm:py-1.5 hover:bg-gray-700 text-white text-xs sm:text-sm font-medium transition rounded border-l border-gray-700"><IconLibrary /> 雲端進度表</button>
                             </div>
 
-                            {/* 🌟 原生網頁列印功能 (已優化單日多項目顯示，絕不被裁切) */}
-                            <div className="flex bg-white p-1 rounded-lg gap-1 border border-gray-300 shadow-sm ml-4">
-                                <button onClick={() => handleNativePrint('monthly')} className="flex items-center gap-2 px-4 py-1.5 bg-black text-white hover:bg-gray-800 rounded text-xs font-bold transition uppercase tracking-wider">
+                            {/* 原生網頁列印功能 */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex bg-white p-1 rounded-lg gap-1 border border-gray-300 shadow-sm lg:ml-2">
+                                <button onClick={() => handleNativePrint('monthly')} className="flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 sm:py-1.5 bg-black text-white hover:bg-gray-800 rounded text-xs font-bold transition tracking-wider">
                                     <IconPrinter /> 列印/匯出按月分頁 PDF (一月一頁)
                                 </button>
-                                <button onClick={() => handleNativePrint('overview')} className="flex items-center gap-2 px-3 py-1.5 text-gray-700 hover:bg-gray-100 rounded text-xs font-bold transition">
+                                <button onClick={() => handleNativePrint('overview')} className="flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-gray-700 hover:bg-gray-100 rounded text-xs font-bold transition">
                                     <IconFileText /> 列印/匯出總表 PDF
                                 </button>
                             </div>
                         </div>
                     </div>
 
-                    {/* --- 🌟 按月份獨立分頁 PDF 網頁列印 Capture 區 (一月一張 A4 橫向) --- */}
+                    {/* --- 按月份獨立分頁 PDF 網頁列印 Capture 區 (一月一張 A4 橫向) --- */}
                     <div id="pdf-monthly-capture-area">
                         {projectMonthsList.map((mItem, mIdx) => {
                             const monthDays = generateCalendarDaysForMonth(mItem.year, mItem.month);
@@ -878,7 +974,7 @@
                                 if (!t.estStart && !t.actStart) return false;
                                 const s = parseLocalDate(t.estStart || t.actStart);
                                 const e = parseLocalDate(t.estEnd || t.actEnd || getTodayDate());
-                                return s <= monthEndObj && e >= monthStartObj;
+                                return s && e && s <= monthEndObj && e >= monthStartObj;
                             });
 
                             const monthInspections = inspections.filter(i => {
@@ -901,7 +997,7 @@
                                         </div>
                                     </div>
 
-                                    {/* 🌟 月曆網格 (已將垂直截斷改為極簡字體與自適應微擴展，解決截斷問題) */}
+                                    {/* 月曆網格 */}
                                     <div className="border border-gray-300 rounded-lg overflow-hidden my-1 flex-1 flex flex-col">
                                         <div className="grid grid-cols-7 bg-gray-100 border-b border-gray-300 text-center font-bold text-[11px] text-gray-700 py-1 shrink-0">
                                             <div className="text-red-600">週日</div><div>週一</div><div>週二</div><div>週三</div><div>週四</div><div>週五</div><div className="text-red-600">週六</div>
@@ -974,36 +1070,36 @@
                     </div>
 
                     {/* --- 可供畫面瀏覽與總表列印的主體區域 --- */}
-                    <div id="pdf-capture-area" className="bg-white p-2 md:p-8 rounded-xl shadow-sm border border-gray-200">
+                    <div id="pdf-capture-area" className="bg-white p-3.5 sm:p-6 md:p-8 rounded-xl shadow-sm border border-gray-200">
                         
                         {/* 專案資訊表頭 */}
-                        <div className="flex flex-col md:flex-row justify-between items-end border-b-2 border-black pb-4 mb-8">
+                        <div className="flex flex-col md:flex-row justify-between items-start md:items-end border-b-2 border-black pb-4 mb-6 md:mb-8">
                             <div className="w-full md:w-2/3">
                                 <label className="text-xs font-bold text-gray-400 uppercase tracking-widest block mb-1">Project Name</label>
-                                <input type="text" value={projectInfo.name} onChange={e => setProjectInfo({...projectInfo, name: e.target.value})} className="text-2xl md:text-3xl font-bold w-full outline-none border-b border-transparent hover:border-gray-200 focus:border-gray-900 transition-colors py-1 text-gray-900" placeholder="專案名稱" />
-                                <div className="flex gap-6 mt-4 text-sm text-gray-600">
+                                <input type="text" value={projectInfo.name} onChange={e => setProjectInfo({...projectInfo, name: e.target.value})} className="text-xl sm:text-2xl md:text-3xl font-bold w-full outline-none border-b border-transparent hover:border-gray-200 focus:border-gray-900 transition-colors py-1 text-gray-900" placeholder="專案名稱" />
+                                <div className="flex flex-wrap gap-3 sm:gap-6 mt-3 md:mt-4 text-sm text-gray-600">
                                     <div className="flex items-center gap-2">
-                                        <span className="font-medium bg-gray-100 px-2 py-1 rounded">負責人</span>
-                                        <input type="text" value={projectInfo.manager} onChange={e => setProjectInfo({...projectInfo, manager: e.target.value})} className="w-24 outline-none border-b border-transparent hover:border-gray-300 focus:border-gray-900 bg-transparent" />
+                                        <span className="font-medium bg-gray-100 px-2 py-1 rounded text-xs sm:text-sm shrink-0">負責人</span>
+                                        <input type="text" value={projectInfo.manager} onChange={e => setProjectInfo({...projectInfo, manager: e.target.value})} className="w-28 sm:w-32 outline-none border-b border-gray-200 md:border-transparent hover:border-gray-300 focus:border-gray-900 bg-transparent text-base sm:text-sm" />
                                     </div>
                                     <div className="flex items-center gap-2">
-                                        <span className="font-medium bg-gray-100 px-2 py-1 rounded">更新日期</span>
+                                        <span className="font-medium bg-gray-100 px-2 py-1 rounded text-xs sm:text-sm shrink-0">更新日期</span>
                                         <input 
                                             type="date" 
                                             value={projectInfo.updatedAt} 
                                             onChange={e => setProjectInfo({...projectInfo, updatedAt: e.target.value})} 
-                                            className="w-32 outline-none border-b border-transparent hover:border-gray-300 focus:border-gray-900 bg-transparent text-sm cursor-pointer" 
+                                            className="w-36 outline-none border-b border-gray-200 md:border-transparent hover:border-gray-300 focus:border-gray-900 bg-transparent text-base sm:text-sm cursor-pointer" 
                                         />
                                     </div>
                                 </div>
                             </div>
-                            <div className="w-full md:w-1/3 text-right mt-6 md:mt-0">
-                                <div className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-2">Overall Progress</div>
-                                <div className="flex items-center justify-end gap-3">
-                                    <div className="w-48 h-3 bg-gray-200 rounded-full overflow-hidden">
+                            <div className="w-full md:w-1/3 text-left md:text-right mt-5 md:mt-0 pt-3 md:pt-0 border-t md:border-t-0 border-gray-100">
+                                <div className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 md:mb-2">Overall Progress</div>
+                                <div className="flex items-center justify-between md:justify-end gap-3">
+                                    <div className="flex-1 md:flex-initial md:w-48 h-3 bg-gray-200 rounded-full overflow-hidden">
                                         <div className="h-full bg-black transition-all duration-500" style={{width: `${overallProgress}%`}}></div>
                                     </div>
-                                    <div className="text-3xl font-black text-gray-900">{overallProgress}%</div>
+                                    <div className="text-2xl sm:text-3xl font-black text-gray-900 shrink-0">{overallProgress}%</div>
                                 </div>
                             </div>
                         </div>
@@ -1012,124 +1108,134 @@
                         {activeTab === 'gantt' && (
                             <>
                                 {/* 甘特圖視覺化區域 */}
-                                <div className="mb-12">
+                                <div className="mb-10 md:mb-12">
                                     <div className="page-break-avoid">
-                                        <h2 className="text-lg font-bold mb-4 flex items-center gap-2"><div className="w-3 h-3 bg-black"></div> 專案進度甘特圖</h2>
-                                        {/* 圖例 */}
-                                        <div className="flex gap-4 mb-4 text-xs font-medium text-gray-600 justify-end bg-gray-50 p-2 rounded">
-                                            <div className="flex items-center gap-1"><div className="w-4 h-2 bg-gray-300"></div> 預估排程</div>
-                                            <div className="flex items-center gap-1"><div className="w-4 h-2 bg-black"></div> 實際進度 (正常)</div>
-                                            <div className="flex items-center gap-1"><div className="w-4 h-2 bg-red-500"></div> 逾期/落後標示</div>
-                                            <div className="flex items-center gap-1"><div className="w-4 h-2 bg-gray-200 opacity-50 border border-gray-400"></div> 未完成比例</div>
+                                        <div className="flex flex-wrap justify-between items-center gap-2 mb-3 md:mb-4">
+                                            <h2 className="text-base sm:text-lg font-bold flex items-center gap-2"><div className="w-3 h-3 bg-black"></div> 專案進度甘特圖</h2>
+                                            <span className="md:hidden text-[11px] text-gray-400 bg-gray-100 px-2 py-0.5 rounded no-print">← 左右滑動時間軸檢視 →</span>
                                         </div>
+                                        {/* 圖例 */}
+                                        <div className="flex flex-wrap gap-x-4 gap-y-1.5 mb-3 md:mb-4 text-xs font-medium text-gray-600 justify-start sm:justify-end bg-gray-50 p-2.5 rounded-lg border border-gray-100">
+                                            <div className="flex items-center gap-1.5"><div className="w-4 h-2 bg-gray-300"></div> 預估排程</div>
+                                            <div className="flex items-center gap-1.5"><div className="w-4 h-2 bg-black"></div> 實際進度 (正常)</div>
+                                            <div className="flex items-center gap-1.5"><div className="w-4 h-2 bg-red-500"></div> 逾期/落後標示</div>
+                                            <div className="flex items-center gap-1.5"><div className="w-4 h-2 bg-gray-200 opacity-50 border border-gray-400"></div> 未完成比例</div>
+                                        </div>
+                                    </div>
 
-                                        <div className="border-t border-l border-r border-gray-300 rounded-t overflow-hidden">
+                                    {/* 甘特圖外層支援手機/平板橫向滑動，左側工項欄凍結不被裁切 */}
+                                    <div className="overflow-x-auto custom-scrollbar border border-gray-300 rounded-lg shadow-sm print-reset-scroll">
+                                        <div className="min-w-[680px] md:min-w-full print-reset-scroll">
+                                            {/* 時間軸 Header */}
                                             <div className="flex border-b border-gray-300 bg-gray-100">
-                                                <div className="w-1/3 md:w-1/4 p-3 font-bold text-sm text-gray-700 border-r border-gray-300 shrink-0 flex items-end">工程項目</div>
-                                                <div className="w-2/3 md:w-3/4 flex relative">
+                                                <div className="w-[195px] sm:w-[225px] md:w-1/4 p-2.5 md:p-3 font-bold text-xs sm:text-sm text-gray-700 border-r border-gray-300 shrink-0 flex items-end sticky left-0 z-20 bg-gray-100 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)] md:shadow-none print-reset-sticky">
+                                                    工程項目
+                                                </div>
+                                                <div className="flex-1 md:w-3/4 flex relative">
                                                     {timeline.months.map((m, i) => (
                                                         <div key={i} className="text-center text-xs font-bold text-gray-600 py-2 border-r border-gray-300 last:border-0 relative flex items-center justify-center overflow-visible" style={{width: `${m.widthPct}%`}}>
-                                                            <span className="whitespace-nowrap z-10">{m.label}</span>
+                                                            <span className="whitespace-nowrap z-10 px-1">{m.label}</span>
                                                         </div>
                                                     ))}
                                                 </div>
                                             </div>
-                                        </div>
-                                    </div>
 
-                                    <div className="border-b border-l border-r border-gray-300 rounded-b shadow-sm overflow-hidden">
-                                        <div className="relative">
-                                            {tasks.map((task, i) => {
-                                                const status = getTaskStatus(task);
-                                                const isDelayed = status.text.includes('逾期') || status.text.includes('延遲');
-                                                const estStyle = getBarStyle(task.estStart, task.estEnd, 'est', 100);
-                                                const actStyle = getBarStyle(task.actStart, task.actEnd, 'act', task.progress);
-                                                const actFullStyle = getBarStyle(task.actStart, task.actEnd, 'est', 100); 
-                                                
-                                                return (
-                                                    <div key={task.id} className="page-break-avoid border-b border-gray-200 group hover:bg-gray-100 transition-colors relative last:border-b-0">
-                                                        <div className="absolute top-0 right-0 bottom-0 w-2/3 md:w-3/4 pointer-events-none gantt-grid opacity-50" style={{'--total-days': timeline.totalDays}}></div>
-                                                        
-                                                        <div className="flex gantt-row w-full relative z-10">
-                                                            <div className="w-1/3 md:w-1/4 px-2 md:px-3 py-2 border-r border-gray-300 shrink-0 flex flex-col justify-center bg-white/50">
-                                                                <div className="flex justify-between items-center mb-2 gap-2">
-                                                                    <div className="font-bold text-sm text-gray-900 truncate" title={task.name}>{task.name || '未命名項目'}</div>
-                                                                    <div className="text-[10px] flex items-center gap-1 shrink-0 bg-gray-50/80 px-1.5 py-0.5 rounded border border-gray-100">
-                                                                        <span className="font-bold text-gray-600">{task.progress}%</span>
-                                                                        <span className={status.color}>{status.text}</span>
-                                                                    </div>
-                                                                </div>
-                                                                
-                                                                <div className="flex flex-col gap-1.5 mt-auto pb-0.5">
-                                                                    <div className="flex items-center text-[10px] leading-normal">
-                                                                        <span className="w-3.5 h-3.5 flex items-center justify-center bg-gray-200 text-gray-600 rounded-[3px] mr-1.5 font-bold scale-90 shrink-0">預</span>
-                                                                        <span className="text-gray-600 tracking-tighter truncate" title={task.estStart ? `${task.estStart.replace(/-/g,'/')} ~ ${task.estEnd ? task.estEnd.replace(/-/g,'/') : '未定'}` : '未排程'}>
-                                                                            {task.estStart ? `${task.estStart.replace(/-/g,'/')} ~ ${task.estEnd ? task.estEnd.replace(/-/g,'/') : '未定'}` : '未排程'}
-                                                                        </span>
-                                                                    </div>
-                                                                    <div className="flex items-center text-[10px] leading-normal">
-                                                                        <span className={`w-3.5 h-3.5 flex items-center justify-center rounded-[3px] mr-1.5 font-bold scale-90 shrink-0 ${task.actStart ? 'bg-blue-100 text-blue-600' : 'bg-gray-100 text-gray-400'}`}>實</span>
-                                                                        <span className={`tracking-tighter truncate ${task.actStart ? 'text-blue-700' : 'text-gray-400'}`} title={task.actStart ? `${task.actStart.replace(/-/g,'/')} ~ ${task.actEnd ? task.actEnd.replace(/-/g,'/') : '進行中'}` : '未開始'}>
-                                                                            {task.actStart ? `${task.actStart.replace(/-/g,'/')} ~ ${task.actEnd ? task.actEnd.replace(/-/g,'/') : '進行中'}` : '未開始'}
-                                                                        </span>
-                                                                    </div>
-                                                                </div>
-                                                            </div>
+                                            {/* 甘特圖內容列 */}
+                                            <div className="relative">
+                                                {tasks.map((task) => {
+                                                    const status = getTaskStatus(task);
+                                                    const isDelayed = status.text.includes('逾期') || status.text.includes('延遲');
+                                                    const estStyle = getBarStyle(task.estStart, task.estEnd, 'est', 100);
+                                                    const actStyle = getBarStyle(task.actStart, task.actEnd, 'act', task.progress);
+                                                    const actFullStyle = getBarStyle(task.actStart, task.actEnd, 'est', 100); 
+                                                    
+                                                    return (
+                                                        <div key={task.id} className="page-break-avoid border-b border-gray-200 group hover:bg-gray-100 transition-colors relative last:border-b-0">
+                                                            <div className="absolute top-0 right-0 bottom-0 left-[195px] sm:left-[225px] md:left-1/4 pointer-events-none gantt-grid opacity-50" style={{'--total-days': timeline.totalDays}}></div>
                                                             
-                                                            <div className="w-2/3 md:w-3/4 relative py-2 min-h-[75px]">
-                                                                {task.estStart && task.estEnd && (
-                                                                    <div className="absolute h-1.5 bg-gray-300 rounded-full top-[22px] shadow-inner" style={estStyle}>
-                                                                        <div className="hidden group-hover:block absolute -top-5 left-0 bg-black text-white text-[10px] py-0.5 px-2 rounded whitespace-nowrap z-10">預估: {task.estStart.replace(/-/g,'/')} ~ {task.estEnd.replace(/-/g,'/')} ({task.estDays}工作天)</div>
-                                                                    </div>
-                                                                )}
-                                                                
-                                                                {task.actStart && (
-                                                                    <div className="absolute top-[42px] h-1.5 w-full">
-                                                                        <div className="absolute h-full bg-gray-200 border border-gray-300 rounded-full" style={actFullStyle}></div>
-                                                                        <div className={`absolute h-full rounded-full z-10 ${isDelayed ? 'bg-red-500 shadow-[0_0_5px_rgba(239,68,68,0.5)]' : 'bg-black'}`} style={actStyle}>
-                                                                            <div className="hidden group-hover:block absolute top-2.5 left-0 bg-gray-900 text-white text-[10px] py-0.5 px-2 rounded whitespace-nowrap z-20">實際: {task.actStart.replace(/-/g,'/')} ~ {task.actEnd ? task.actEnd.replace(/-/g,'/') : '進行中'} ({task.progress}%)</div>
+                                                            <div className="flex gantt-row w-full relative z-10">
+                                                                {/* 左側凍結工項欄 */}
+                                                                <div className="w-[195px] sm:w-[225px] md:w-1/4 px-2.5 md:px-3 py-2 border-r border-gray-300 shrink-0 flex flex-col justify-center bg-white group-hover:bg-gray-50 sticky left-0 z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)] md:shadow-none print-reset-sticky">
+                                                                    <div className="flex justify-between items-center mb-1.5 gap-1.5">
+                                                                        <div className="font-bold text-xs sm:text-sm text-gray-900 truncate" title={task.name}>{task.name || '未命名項目'}</div>
+                                                                        <div className="text-[10px] flex items-center gap-1 shrink-0 bg-gray-50 px-1.5 py-0.5 rounded border border-gray-100">
+                                                                            <span className="font-bold text-gray-600">{task.progress}%</span>
+                                                                            <span className={status.color}>{status.text}</span>
                                                                         </div>
                                                                     </div>
-                                                                )}
+                                                                    
+                                                                    <div className="flex flex-col gap-1 mt-auto pb-0.5">
+                                                                        <div className="flex items-center text-[10px] leading-normal">
+                                                                            <span className="w-3.5 h-3.5 flex items-center justify-center bg-gray-200 text-gray-600 rounded-[3px] mr-1.5 font-bold scale-90 shrink-0">預</span>
+                                                                            <span className="text-gray-600 tracking-tighter truncate" title={task.estStart ? `${task.estStart.replace(/-/g,'/')} ~ ${task.estEnd ? task.estEnd.replace(/-/g,'/') : '未定'}` : '未排程'}>
+                                                                                {task.estStart ? `${task.estStart.replace(/-/g,'/')} ~ ${task.estEnd ? task.estEnd.replace(/-/g,'/') : '未定'}` : '未排程'}
+                                                                            </span>
+                                                                        </div>
+                                                                        <div className="flex items-center text-[10px] leading-normal">
+                                                                            <span className={`w-3.5 h-3.5 flex items-center justify-center rounded-[3px] mr-1.5 font-bold scale-90 shrink-0 ${task.actStart ? 'bg-blue-100 text-blue-600' : 'bg-gray-100 text-gray-400'}`}>實</span>
+                                                                            <span className={`tracking-tighter truncate ${task.actStart ? 'text-blue-700' : 'text-gray-400'}`} title={task.actStart ? `${task.actStart.replace(/-/g,'/')} ~ ${task.actEnd ? task.actEnd.replace(/-/g,'/') : '進行中'}` : '未開始'}>
+                                                                                {task.actStart ? `${task.actStart.replace(/-/g,'/')} ~ ${task.actEnd ? task.actEnd.replace(/-/g,'/') : '進行中'}` : '未開始'}
+                                                                            </span>
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+                                                                
+                                                                {/* 右側時間軸進度條 */}
+                                                                <div className="flex-1 md:w-3/4 relative py-2 min-h-[75px]">
+                                                                    {task.estStart && task.estEnd && (
+                                                                        <div className="absolute h-1.5 bg-gray-300 rounded-full top-[22px] shadow-inner" style={estStyle}>
+                                                                            <div className="hidden group-hover:block absolute -top-5 left-0 bg-black text-white text-[10px] py-0.5 px-2 rounded whitespace-nowrap z-10">預估: {task.estStart.replace(/-/g,'/')} ~ {task.estEnd.replace(/-/g,'/')} ({task.estDays}工作天)</div>
+                                                                        </div>
+                                                                    )}
+                                                                    
+                                                                    {task.actStart && (
+                                                                        <div className="absolute top-[42px] h-1.5 w-full">
+                                                                            <div className="absolute h-full bg-gray-200 border border-gray-300 rounded-full" style={actFullStyle}></div>
+                                                                            <div className={`absolute h-full rounded-full z-10 ${isDelayed ? 'bg-red-500 shadow-[0_0_5px_rgba(239,68,68,0.5)]' : 'bg-black'}`} style={actStyle}>
+                                                                                <div className="hidden group-hover:block absolute top-2.5 left-0 bg-gray-900 text-white text-[10px] py-0.5 px-2 rounded whitespace-nowrap z-20">實際: {task.actStart.replace(/-/g,'/')} ~ {task.actEnd ? task.actEnd.replace(/-/g,'/') : '進行中'} ({task.progress}%)</div>
+                                                                            </div>
+                                                                        </div>
+                                                                    )}
+                                                                </div>
                                                             </div>
                                                         </div>
-                                                    </div>
-                                                )
-                                            })}
+                                                    )
+                                                })}
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
 
                                 {/* 各工項進度條列式 */}
                                 <div className="mt-8 mb-4">
-                                    <h2 className="text-lg font-bold mb-4 flex items-center gap-2"><div className="w-3 h-3 bg-black"></div> 專案進度條列清單</h2>
-                                    <div className="bg-gray-50 border border-gray-200 p-6 rounded-lg space-y-6">
+                                    <h2 className="text-base sm:text-lg font-bold mb-3 md:mb-4 flex items-center gap-2"><div className="w-3 h-3 bg-black"></div> 專案進度條列清單</h2>
+                                    <div className="bg-gray-50 border border-gray-200 p-3.5 sm:p-6 rounded-lg space-y-5 md:space-y-6">
                                         {Object.entries(groupedTasks).map(([category, catTasks]) => (
                                             <div key={`cat-${category}`}>
                                                 <h3 className="text-sm font-bold text-gray-700 mb-3 border-b border-gray-300 pb-2 flex items-center gap-2">
                                                     <div className="w-1.5 h-4 bg-gray-400 rounded-full"></div> {category}
                                                 </h3>
-                                                <div className="flex flex-col gap-y-3 pl-2">
+                                                <div className="flex flex-col gap-y-3 pl-1 sm:pl-2">
                                                     {catTasks.map(task => (
-                                                        <div key={`list-${task.id}`} className="text-sm text-gray-800 font-medium flex flex-wrap md:flex-nowrap items-center gap-3 page-break-avoid border-b border-gray-200/60 pb-3 last:border-0 last:pb-0">
+                                                        <div key={`list-${task.id}`} className="text-sm text-gray-800 font-medium flex flex-wrap md:flex-nowrap items-center gap-2.5 md:gap-3 page-break-avoid border-b border-gray-200/60 pb-3 last:border-0 last:pb-0">
                                                             <div className="flex items-center gap-2 w-full md:w-auto md:min-w-[200px] shrink-0">
                                                                 <span className="shrink-0 mt-0.5">
                                                                     {task.progress >= 100 ? <span className="text-green-600 flex"><IconCheck /></span> : <span className="text-gray-300 flex"><IconCircle /></span>}
                                                                 </span>
-                                                                <span className="truncate">{task.name}</span>
+                                                                <span className="break-words">{task.name}</span>
                                                             </div>
-                                                            <div className="flex flex-wrap items-center gap-3 w-full md:w-auto pl-6 md:pl-0">
-                                                                <div className="flex items-center gap-2 bg-white px-2 py-1 rounded border border-gray-200 shadow-sm">
+                                                            <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full md:w-auto pl-6 md:pl-0">
+                                                                <div className="flex items-center gap-1.5 bg-white px-2 py-1 rounded border border-gray-200 shadow-sm">
                                                                     <span className="text-[10px] text-gray-500 font-bold bg-gray-100 px-1.5 py-0.5 rounded">預估</span>
                                                                     <span className="text-xs tracking-wide">{formatTaskDate(task.estStart, task.estEnd)}</span>
                                                                 </div>
                                                                 {!task.actStart ? (
-                                                                    <div className="flex items-center gap-2 bg-gray-50 px-2 py-1 rounded border border-gray-100 shadow-sm opacity-60">
+                                                                    <div className="flex items-center gap-1.5 bg-gray-50 px-2 py-1 rounded border border-gray-100 shadow-sm opacity-60">
                                                                         <span className="text-[10px] text-gray-400 font-bold bg-gray-200/50 px-1.5 py-0.5 rounded">實際</span>
                                                                         <span className="text-xs text-gray-400 tracking-wide">未開始</span>
                                                                     </div>
                                                                 ) : (
-                                                                    <div className="flex items-center gap-2 bg-blue-50/50 px-2 py-1 rounded border border-blue-100 shadow-sm">
+                                                                    <div className="flex items-center gap-1.5 bg-blue-50/50 px-2 py-1 rounded border border-blue-100 shadow-sm">
                                                                         <span className="text-[10px] text-blue-600 font-bold bg-blue-100/50 px-1.5 py-0.5 rounded">實際</span>
                                                                         <span className="text-xs text-blue-700 tracking-wide">{formatTaskDate(task.actStart, task.actEnd)}</span>
                                                                     </div>
@@ -1143,16 +1249,100 @@
                                     </div>
                                 </div>
 
-                                {/* 資料編輯表格 */}
-                                <div className="mt-16 page-break no-print">
+                                {/* 資料編輯明細區：支援桌面表格 + 手機/平板觸控卡片 */}
+                                <div className="mt-10 md:mt-16 page-break no-print">
                                     <div className="flex justify-between items-center mb-4">
-                                        <h2 className="text-lg font-bold flex items-center gap-2"><div className="w-3 h-3 bg-gray-400"></div> 進度資料編輯明細表</h2>
-                                        <button onClick={handleAddTask} className="flex items-center gap-1 px-3 py-1.5 bg-gray-900 text-white rounded text-xs font-bold hover:bg-black transition shadow-sm">
+                                        <h2 className="text-base sm:text-lg font-bold flex items-center gap-2"><div className="w-3 h-3 bg-gray-400"></div> 進度資料編輯明細表</h2>
+                                        <button onClick={handleAddTask} className="flex items-center gap-1 px-3.5 py-2 bg-gray-900 text-white rounded-lg text-xs font-bold hover:bg-black transition shadow-sm">
                                             <IconPlus /> 新增任務項目
                                         </button>
                                     </div>
+
+                                    {/* 手機/平板專屬卡片編輯介面 (< 768px)，免橫向拖曳即可順暢操作 */}
+                                    <div className="block md:hidden space-y-3.5">
+                                        {tasks.map((task, index) => {
+                                            const status = getTaskStatus(task);
+                                            return (
+                                                <div key={`mobile-task-${task.id}`} className="bg-white border border-gray-300 rounded-xl p-3.5 shadow-sm space-y-3">
+                                                    {/* 卡片標頭：編號、工項名稱、排序與刪除 */}
+                                                    <div className="flex items-center gap-2 border-b border-gray-100 pb-2.5">
+                                                        <span className="text-xs font-black bg-gray-900 text-white px-2 py-0.5 rounded shrink-0">#{index + 1}</span>
+                                                        <input 
+                                                            type="text" 
+                                                            value={task.name} 
+                                                            onChange={e => handleTaskChange(task.id, 'name', e.target.value)} 
+                                                            placeholder="輸入工項名稱"
+                                                            className="flex-1 min-w-0 font-bold text-base text-gray-900 bg-transparent border-b border-gray-200 focus:border-black outline-none py-0.5" 
+                                                        />
+                                                        <div className="flex items-center gap-1 shrink-0">
+                                                            <button onClick={() => moveTask(index, 'up')} disabled={index === 0} className="p-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-gray-700 disabled:opacity-25" title="往上移"><IconArrowUp /></button>
+                                                            <button onClick={() => moveTask(index, 'down')} disabled={index === tasks.length - 1} className="p-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-gray-700 disabled:opacity-25" title="往下移"><IconArrowDown /></button>
+                                                            <button onClick={() => handleRemoveTask(task.id)} className="p-2 bg-red-50 hover:bg-red-100 rounded-lg text-red-600" title="刪除"><IconTrash2 /></button>
+                                                        </div>
+                                                    </div>
+
+                                                    {/* 階段分類與狀態檢核 */}
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <select value={task.category} onChange={e => handleTaskChange(task.id, 'category', e.target.value)} className="bg-gray-50 border border-gray-300 rounded-lg px-2.5 py-1.5 text-sm font-medium outline-none focus:border-black">
+                                                            <option value="設計階段">設計階段</option>
+                                                            <option value="工程階段">工程階段</option>
+                                                            <option value="行政/其他">行政/其他</option>
+                                                        </select>
+                                                        <span className={`text-xs ${status.color} px-2.5 py-1 rounded-md border border-gray-100 bg-gray-50`}>
+                                                            {status.text.includes('逾') || status.text.includes('遲') ? <IconAlertCircle className="inline w-3.5 h-3.5 mr-1 mb-0.5" /> : (task.progress >= 100 ? <IconCheckCircle className="inline w-3.5 h-3.5 mr-1 mb-0.5" /> : null)}
+                                                            {status.text}
+                                                        </span>
+                                                    </div>
+
+                                                    {/* 預估排程區塊 */}
+                                                    <div className="bg-gray-50 p-2.5 rounded-lg border border-gray-200 space-y-2">
+                                                        <div className="text-xs font-bold text-gray-600">預估排程（修改開始日或工作天將自動推算結束日）</div>
+                                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                                            <div>
+                                                                <label className="block text-[11px] text-gray-500 mb-0.5">預估開始</label>
+                                                                <input type="date" value={task.estStart} onChange={e => handleTaskChange(task.id, 'estStart', e.target.value)} className="w-full bg-white border border-gray-300 rounded-md p-1.5 text-sm outline-none focus:border-black" />
+                                                            </div>
+                                                            <div>
+                                                                <label className="block text-[11px] text-gray-500 mb-0.5">工作天數</label>
+                                                                <input type="number" min="1" value={task.estDays || 1} onChange={e => handleTaskChange(task.id, 'estDays', parseInt(e.target.value, 10) || 0)} className="w-full bg-white border border-gray-300 rounded-md p-1.5 text-sm font-bold text-center outline-none focus:border-black" />
+                                                            </div>
+                                                            <div>
+                                                                <label className="block text-[11px] text-gray-500 mb-0.5">預估結束</label>
+                                                                <input type="date" value={task.estEnd} onChange={e => handleTaskChange(task.id, 'estEnd', e.target.value)} className="w-full bg-white border border-gray-300 rounded-md p-1.5 text-sm outline-none focus:border-black" />
+                                                            </div>
+                                                        </div>
+                                                    </div>
+
+                                                    {/* 實際進度區塊 */}
+                                                    <div className="bg-blue-50/50 p-2.5 rounded-lg border border-blue-100 space-y-2">
+                                                        <div className="text-xs font-bold text-blue-800">實際施工日期</div>
+                                                        <div className="grid grid-cols-2 gap-2">
+                                                            <div>
+                                                                <label className="block text-[11px] text-blue-700 mb-0.5">實際開始</label>
+                                                                <input type="date" value={task.actStart} onChange={e => handleTaskChange(task.id, 'actStart', e.target.value)} className="w-full bg-white border border-blue-200 rounded-md p-1.5 text-sm outline-none focus:border-blue-700" />
+                                                            </div>
+                                                            <div>
+                                                                <label className="block text-[11px] text-blue-700 mb-0.5">實際結束</label>
+                                                                <input type="date" value={task.actEnd} onChange={e => handleTaskChange(task.id, 'actEnd', e.target.value)} className="w-full bg-white border border-blue-200 rounded-md p-1.5 text-sm outline-none focus:border-blue-700" />
+                                                            </div>
+                                                        </div>
+                                                    </div>
+
+                                                    {/* 完成度滑桿 */}
+                                                    <div className="pt-1">
+                                                        <div className="flex justify-between items-center text-xs font-bold mb-1">
+                                                            <span className="text-gray-600">目前完成度</span>
+                                                            <span className="text-base text-gray-900">{task.progress}%</span>
+                                                        </div>
+                                                        <input type="range" min="0" max="100" step="5" value={task.progress} onChange={e => handleTaskChange(task.id, 'progress', parseInt(e.target.value, 10))} className="w-full" />
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
                                     
-                                    <div className="overflow-x-auto border border-gray-300 rounded-lg shadow-sm">
+                                    {/* 電腦與橫向大平板表格編輯介面 (≥ 768px) */}
+                                    <div className="hidden md:block overflow-x-auto custom-scrollbar border border-gray-300 rounded-lg shadow-sm">
                                         <table className="w-full text-sm text-left whitespace-nowrap">
                                             <thead className="bg-gray-100 text-gray-700 font-bold border-b border-gray-300">
                                                 <tr>
@@ -1182,7 +1372,7 @@
                                                             <td className="px-3 py-2 flex flex-col gap-1.5">
                                                                 <div className="flex items-center text-xs bg-gray-50 rounded p-1 border border-gray-100">
                                                                     <span className="w-10 text-gray-500 font-bold shrink-0 ml-1">預估起</span> <input type="date" value={task.estStart} onChange={e => handleTaskChange(task.id, 'estStart', e.target.value)} className="bg-transparent outline-none border-b border-gray-300 focus:border-black p-0.5 mx-1" />
-                                                                    <span className="text-gray-500 font-bold ml-2 shrink-0">共</span> <input type="number" min="1" value={task.estDays || 1} onChange={e => handleTaskChange(task.id, 'estDays', parseInt(e.target.value) || 0)} className="w-12 bg-white outline-none border border-gray-300 focus:border-black p-0.5 text-center rounded font-bold text-gray-800 mx-1" title="輸入工作天，將自動推算結束日" /> <span className="text-gray-500 shrink-0">天</span>
+                                                                    <span className="text-gray-500 font-bold ml-2 shrink-0">共</span> <input type="number" min="1" value={task.estDays || 1} onChange={e => handleTaskChange(task.id, 'estDays', parseInt(e.target.value, 10) || 0)} className="w-12 bg-white outline-none border border-gray-300 focus:border-black p-0.5 text-center rounded font-bold text-gray-800 mx-1" title="輸入工作天，將自動推算結束日" /> <span className="text-gray-500 shrink-0">天</span>
                                                                     <span className="w-10 text-gray-500 font-bold ml-4 shrink-0">預估迄</span> <input type="date" value={task.estEnd} onChange={e => handleTaskChange(task.id, 'estEnd', e.target.value)} className="bg-transparent outline-none border-b border-gray-300 focus:border-black p-0.5 ml-1 text-gray-600" title="手動修改結束日，將反推工作天數" />
                                                                 </div>
                                                                 <div className="flex items-center text-xs bg-blue-50/50 rounded p-1 border border-blue-50">
@@ -1193,7 +1383,7 @@
                                                             <td className="px-4 py-2 align-middle">
                                                                 <div className="flex flex-col items-center gap-1">
                                                                     <span className="font-bold text-base">{task.progress}%</span>
-                                                                    <input type="range" min="0" max="100" step="5" value={task.progress} onChange={e => handleTaskChange(task.id, 'progress', parseInt(e.target.value))} className="w-24" />
+                                                                    <input type="range" min="0" max="100" step="5" value={task.progress} onChange={e => handleTaskChange(task.id, 'progress', parseInt(e.target.value, 10))} className="w-24" />
                                                                 </div>
                                                             </td>
                                                             <td className="px-4 py-2 align-middle text-center">
@@ -1221,20 +1411,20 @@
 
                         {/* 視圖二：獨立施工日曆與會勘檢查頁面 */}
                         {activeTab === 'calendar' && (
-                            <div className="space-y-8">
+                            <div className="space-y-6 md:space-y-8">
                                 {/* 日曆控制標頭 */}
-                                <div className="flex flex-col md:flex-row justify-between items-center bg-gray-50 p-4 rounded-xl border border-gray-200">
-                                    <div className="flex items-center gap-3 mb-3 md:mb-0">
-                                        <h2 className="text-xl font-bold text-gray-900 tracking-wide flex items-center gap-2">
+                                <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 bg-gray-50 p-3.5 sm:p-4 rounded-xl border border-gray-200">
+                                    <div className="flex flex-wrap items-center justify-between w-full lg:w-auto gap-3">
+                                        <h2 className="text-base sm:text-xl font-bold text-gray-900 tracking-wide flex items-center gap-2">
                                             <IconCalendar /> {currentCalendarDate.year} 年 {currentCalendarDate.month + 1} 月 施工進度月曆
                                         </h2>
-                                        <div className="flex gap-1">
+                                        <div className="flex gap-1.5">
                                             <button 
                                                 onClick={() => setCurrentCalendarDate(prev => {
                                                     const newMonth = prev.month - 1;
                                                     return newMonth < 0 ? { year: prev.year - 1, month: 11 } : { year: prev.year, month: newMonth };
                                                 })} 
-                                                className="p-1.5 hover:bg-gray-200 rounded text-gray-700 bg-white border shadow-sm"
+                                                className="p-2 hover:bg-gray-200 rounded-lg text-gray-700 bg-white border shadow-sm"
                                                 title="上個月"
                                             >
                                                 <IconChevronLeft />
@@ -1243,8 +1433,9 @@
                                                 onClick={() => {
                                                     const today = new Date();
                                                     setCurrentCalendarDate({ year: today.getFullYear(), month: today.getMonth() });
+                                                    setSelectedCalendarDate(formatLocalDate(today));
                                                 }} 
-                                                className="px-2.5 py-1 text-xs font-bold hover:bg-gray-200 rounded text-gray-700 bg-white border shadow-sm"
+                                                className="px-3 py-1.5 text-xs font-bold hover:bg-gray-200 rounded-lg text-gray-700 bg-white border shadow-sm"
                                             >
                                                 今日
                                             </button>
@@ -1253,7 +1444,7 @@
                                                     const newMonth = prev.month + 1;
                                                     return newMonth > 11 ? { year: prev.year + 1, month: 0 } : { year: prev.year, month: newMonth };
                                                 })} 
-                                                className="p-1.5 hover:bg-gray-200 rounded text-gray-700 bg-white border shadow-sm"
+                                                className="p-2 hover:bg-gray-200 rounded-lg text-gray-700 bg-white border shadow-sm"
                                                 title="下個月"
                                             >
                                                 <IconChevronRight />
@@ -1262,111 +1453,213 @@
                                     </div>
 
                                     {/* 圖例說明與按鈕 */}
-                                    <div className="flex flex-wrap items-center gap-4 text-xs font-medium">
-                                        <div className="flex items-center gap-1.5"><span className="w-3 h-3 bg-gray-200 rounded border border-gray-400 block"></span> 預計施工</div>
-                                        <div className="flex items-center gap-1.5"><span className="w-3 h-3 bg-blue-500 rounded block"></span> 實際進度</div>
-                                        <div className="flex items-center gap-1.5"><span className="w-3 h-3 bg-amber-500 rounded block"></span> 會勘/檢查節點</div>
+                                    <div className="flex flex-wrap items-center justify-between w-full lg:w-auto gap-3 text-xs font-medium pt-2 lg:pt-0 border-t lg:border-t-0 border-gray-200">
+                                        <div className="flex flex-wrap items-center gap-3">
+                                            <div className="flex items-center gap-1.5"><span className="w-3 h-3 bg-gray-200 rounded border border-gray-400 block"></span> 預計施工</div>
+                                            <div className="flex items-center gap-1.5"><span className="w-3 h-3 bg-blue-500 rounded block"></span> 實際進度</div>
+                                            <div className="flex items-center gap-1.5"><span className="w-3 h-3 bg-amber-500 rounded block"></span> 會勘/檢查節點</div>
+                                        </div>
                                         <button 
-                                            onClick={() => handleOpenAddInspection()} 
-                                            className="flex items-center gap-1 px-4 py-2 bg-black text-white rounded-lg font-bold hover:bg-gray-800 transition shadow-sm ml-2 no-print"
+                                            onClick={() => handleOpenAddInspection(selectedCalendarDate)} 
+                                            className="w-full sm:w-auto flex items-center justify-center gap-1 px-4 py-2 bg-black text-white rounded-lg font-bold hover:bg-gray-800 transition shadow-sm no-print"
                                         >
                                             <IconPlus /> 新增會勘節點
                                         </button>
                                     </div>
                                 </div>
 
-                                {/* 日曆網格 */}
-                                <div className="border border-gray-300 rounded-xl overflow-hidden shadow-sm">
-                                    {/* 星期 Header */}
-                                    <div className="grid grid-cols-7 bg-gray-100 border-b border-gray-300 text-center font-bold text-xs text-gray-700 py-2.5">
-                                        <div className="text-red-600">週日</div>
-                                        <div>週一</div>
-                                        <div>週二</div>
-                                        <div>週三</div>
-                                        <div>週四</div>
-                                        <div>週五</div>
-                                        <div className="text-red-600">週六</div>
-                                    </div>
+                                <div className="md:hidden text-[11px] text-gray-400 text-right -mb-4 no-print">
+                                    點選日期可檢視當日完整明細；可左右滑動檢視整週月曆
+                                </div>
 
-                                    {/* 日期格子網格 */}
-                                    <div className="grid grid-cols-7 divide-x divide-y divide-gray-200 bg-white">
-                                        {calendarDays.map((cell, idx) => {
-                                            const { estActiveTasks, actActiveTasks, dayInspections } = getEventsForDate(cell.dateStr);
-                                            const isToday = cell.dateStr === getTodayDate();
+                                {/* 日曆網格（外層支援手機橫向滑動防止欄位過度擠壓裁切） */}
+                                <div className="overflow-x-auto custom-scrollbar border border-gray-300 rounded-xl shadow-sm print-reset-scroll">
+                                    <div className="min-w-[580px] md:min-w-full print-reset-scroll">
+                                        {/* 星期 Header */}
+                                        <div className="grid grid-cols-7 bg-gray-100 border-b border-gray-300 text-center font-bold text-xs text-gray-700 py-2.5">
+                                            <div className="text-red-600">週日</div>
+                                            <div>週一</div>
+                                            <div>週二</div>
+                                            <div>週三</div>
+                                            <div>週四</div>
+                                            <div>週五</div>
+                                            <div className="text-red-600">週六</div>
+                                        </div>
 
-                                            return (
-                                                <div 
-                                                    key={idx} 
-                                                    className={`min-h-[120px] p-1.5 relative transition-colors flex flex-col group ${cell.isCurrentMonth ? 'bg-white' : 'bg-gray-50/50 opacity-40'} ${isToday ? 'bg-blue-50/30' : ''}`}
-                                                >
-                                                    {/* 日期頭部 */}
-                                                    <div className="flex justify-between items-center mb-1 px-1">
-                                                        <span className={`text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center ${isToday ? 'bg-black text-white' : (cell.isCurrentMonth ? 'text-gray-800' : 'text-gray-400')}`}>
-                                                            {cell.dayNum}
-                                                        </span>
-                                                        <button 
-                                                            onClick={() => handleOpenAddInspection(cell.dateStr)} 
-                                                            className="opacity-0 group-hover:opacity-100 hover:bg-gray-200 text-gray-600 p-0.5 rounded text-[10px] transition no-print"
-                                                            title="此日期新增會勘"
-                                                        >
-                                                            +會勘
-                                                        </button>
-                                                    </div>
+                                        {/* 日期格子網格 */}
+                                        <div className="grid grid-cols-7 divide-x divide-y divide-gray-200 bg-white">
+                                            {calendarDays.map((cell, idx) => {
+                                                const { estActiveTasks, actActiveTasks, dayInspections } = getEventsForDate(cell.dateStr);
+                                                const isToday = cell.dateStr === getTodayDate();
+                                                const isSelected = cell.dateStr === selectedCalendarDate;
 
-                                                    {/* 事件卡片內容區 */}
-                                                    <div className="space-y-1 overflow-y-auto no-scrollbar flex-1">
-                                                        {dayInspections.map(insp => (
-                                                            <div 
-                                                                key={insp.id}
-                                                                onClick={() => handleOpenEditInspection(insp)}
-                                                                className={`p-1 rounded text-[10px] font-bold border cursor-pointer transition-all shadow-sm ${
-                                                                    insp.status === '已通過' ? 'bg-green-100 text-green-900 border-green-300' :
-                                                                    insp.status === '待改善' ? 'bg-red-100 text-red-900 border-red-300' : 'bg-amber-100 text-amber-900 border-amber-300'
-                                                                }`}
-                                                                title={`會勘: ${insp.title} (${insp.status}) - ${insp.inspector || '無紀錄人員'}`}
+                                                return (
+                                                    <div 
+                                                        key={idx} 
+                                                        onClick={() => setSelectedCalendarDate(cell.dateStr)}
+                                                        className={`min-h-[110px] md:min-h-[120px] p-1.5 relative transition-colors flex flex-col group cursor-pointer ${cell.isCurrentMonth ? 'bg-white' : 'bg-gray-50/50 opacity-40'} ${isToday ? 'bg-blue-50/30' : ''} ${isSelected ? 'ring-2 ring-inset ring-black' : ''}`}
+                                                    >
+                                                        {/* 日期頭部 */}
+                                                        <div className="flex justify-between items-center mb-1 px-0.5">
+                                                            <span className={`text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center ${isToday ? 'bg-black text-white' : (cell.isCurrentMonth ? 'text-gray-800' : 'text-gray-400')}`}>
+                                                                {cell.dayNum}
+                                                            </span>
+                                                            <button 
+                                                                onClick={(e) => { e.stopPropagation(); handleOpenAddInspection(cell.dateStr); }} 
+                                                                className="opacity-100 lg:opacity-0 lg:group-hover:opacity-100 bg-gray-100 hover:bg-gray-200 text-gray-700 px-1.5 py-0.5 rounded text-[10px] font-medium transition no-print"
+                                                                title="此日期新增會勘"
                                                             >
-                                                                <div className="flex items-center justify-between">
-                                                                    <span className="truncate flex items-center gap-1">
-                                                                        <IconClipboardCheck /> {insp.title}
-                                                                    </span>
-                                                                    <span className="shrink-0 text-[9px] px-1 bg-white/60 rounded">{insp.status}</span>
+                                                                +會勘
+                                                            </button>
+                                                        </div>
+
+                                                        {/* 事件卡片內容區 */}
+                                                        <div className="space-y-1 overflow-y-auto no-scrollbar flex-1">
+                                                            {dayInspections.map(insp => (
+                                                                <div 
+                                                                    key={insp.id}
+                                                                    onClick={(e) => { e.stopPropagation(); handleOpenEditInspection(insp); }}
+                                                                    className={`p-1 rounded text-[10px] font-bold border cursor-pointer transition-all shadow-sm ${
+                                                                        insp.status === '已通過' ? 'bg-green-100 text-green-900 border-green-300' :
+                                                                        insp.status === '待改善' ? 'bg-red-100 text-red-900 border-red-300' : 'bg-amber-100 text-amber-900 border-amber-300'
+                                                                    }`}
+                                                                    title={`會勘: ${insp.title} (${insp.status}) - ${insp.inspector || '無紀錄人員'}`}
+                                                                >
+                                                                    <div className="flex items-center justify-between gap-1">
+                                                                        <span className="truncate flex items-center gap-1">
+                                                                            <IconClipboardCheck /> {insp.title}
+                                                                        </span>
+                                                                        <span className="shrink-0 text-[9px] px-1 bg-white/60 rounded">{insp.status}</span>
+                                                                    </div>
                                                                 </div>
-                                                            </div>
-                                                        ))}
+                                                            ))}
 
-                                                        {actActiveTasks.map(t => (
-                                                            <div key={`act-${t.id}`} className="bg-blue-600 text-white p-1 rounded text-[10px] font-medium truncate shadow-sm" title={`實際工程: ${t.name} (${t.progress}%)`}>
-                                                                實: {t.name} ({t.progress}%)
-                                                            </div>
-                                                        ))}
+                                                            {actActiveTasks.map(t => (
+                                                                <div key={`act-${t.id}`} className="bg-blue-600 text-white p-1 rounded text-[10px] font-medium truncate shadow-sm" title={`實際工程: ${t.name} (${t.progress}%)`}>
+                                                                    實: {t.name} ({t.progress}%)
+                                                                </div>
+                                                            ))}
 
-                                                        {estActiveTasks.map(t => (
-                                                            <div key={`est-${t.id}`} className="bg-gray-100 text-gray-700 p-1 rounded text-[10px] border border-gray-200 truncate" title={`預計工程: ${t.name}`}>
-                                                                預: {t.name}
-                                                            </div>
-                                                        ))}
+                                                            {estActiveTasks.map(t => (
+                                                                <div key={`est-${t.id}`} className="bg-gray-100 text-gray-700 p-1 rounded text-[10px] border border-gray-200 truncate" title={`預計工程: ${t.name}`}>
+                                                                    預: {t.name}
+                                                                </div>
+                                                            ))}
+                                                        </div>
                                                     </div>
-                                                </div>
-                                            );
-                                        })}
+                                                );
+                                            })}
+                                        </div>
                                     </div>
+                                </div>
+
+                                {/* 手機與平板專屬：選取日期之完整行程明細檢視卡 */}
+                                <div className="lg:hidden bg-gray-50 border border-gray-300 rounded-xl p-4 space-y-3 no-print">
+                                    <div className="flex justify-between items-center border-b border-gray-200 pb-2.5">
+                                        <div>
+                                            <span className="text-[11px] font-bold text-gray-400 uppercase block">Selected Date Agenda</span>
+                                            <h3 className="text-base font-bold text-gray-900">{selectedCalendarDate} 施工與會勘明細</h3>
+                                        </div>
+                                        <button 
+                                            onClick={() => handleOpenAddInspection(selectedCalendarDate)} 
+                                            className="px-3 py-1.5 bg-black text-white rounded-lg text-xs font-bold flex items-center gap-1"
+                                        >
+                                            <IconPlus /> 新增當日會勘
+                                        </button>
+                                    </div>
+
+                                    {selectedDayEvents.dayInspections.length === 0 && selectedDayEvents.actActiveTasks.length === 0 && selectedDayEvents.estActiveTasks.length === 0 ? (
+                                        <p className="text-xs text-gray-400 py-2">當日尚無排定會勘節點或施工項目</p>
+                                    ) : (
+                                        <div className="space-y-2 text-xs">
+                                            {selectedDayEvents.dayInspections.map(insp => (
+                                                <div key={`sel-insp-${insp.id}`} onClick={() => handleOpenEditInspection(insp)} className="bg-amber-50 border border-amber-200 p-2.5 rounded-lg flex justify-between items-center cursor-pointer">
+                                                    <div>
+                                                        <div className="font-bold text-amber-950 flex items-center gap-1.5">
+                                                            <IconClipboardCheck /> {insp.title}
+                                                        </div>
+                                                        <div className="text-[11px] text-amber-800 mt-0.5">
+                                                            類別：{insp.type} ｜ 人員：{insp.inspector || '未指定'}
+                                                        </div>
+                                                    </div>
+                                                    <span className="px-2 py-0.5 bg-white rounded font-bold text-amber-900 border border-amber-200 shrink-0">{insp.status}</span>
+                                                </div>
+                                            ))}
+                                            {selectedDayEvents.actActiveTasks.map(t => (
+                                                <div key={`sel-act-${t.id}`} className="bg-blue-600 text-white p-2.5 rounded-lg flex justify-between items-center">
+                                                    <span className="font-bold">實際施工：{t.name}</span>
+                                                    <span className="text-[11px] bg-blue-700 px-2 py-0.5 rounded shrink-0">進度 {t.progress}%</span>
+                                                </div>
+                                            ))}
+                                            {selectedDayEvents.estActiveTasks.map(t => (
+                                                <div key={`sel-est-${t.id}`} className="bg-white border border-gray-200 text-gray-800 p-2.5 rounded-lg flex justify-between items-center">
+                                                    <span className="font-medium">預計施工：{t.name}</span>
+                                                    <span className="text-[11px] text-gray-500 shrink-0">{formatTaskDate(t.estStart, t.estEnd)}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
 
                                 {/* 會勘檢查節點總明細表 */}
                                 <div className="mt-8 page-break">
                                     <div className="flex justify-between items-center mb-4">
-                                        <h2 className="text-lg font-bold flex items-center gap-2">
+                                        <h2 className="text-base sm:text-lg font-bold flex items-center gap-2">
                                             <div className="w-3 h-3 bg-amber-500"></div> 專案會勘與工程檢查節點清單
                                         </h2>
                                         <button 
-                                            onClick={() => handleOpenAddInspection()} 
-                                            className="no-print flex items-center gap-1 px-3 py-1.5 bg-gray-900 text-white rounded text-xs font-bold hover:bg-black transition shadow-sm"
+                                            onClick={() => handleOpenAddInspection(selectedCalendarDate)} 
+                                            className="no-print flex items-center gap-1 px-3.5 py-2 bg-gray-900 text-white rounded-lg text-xs font-bold hover:bg-black transition shadow-sm"
                                         >
                                             <IconPlus /> 新增檢查節點
                                         </button>
                                     </div>
 
-                                    <div className="overflow-x-auto border border-gray-300 rounded-lg shadow-sm">
+                                    {/* 手機版會勘節點卡片清單 (< 768px) */}
+                                    <div className="block md:hidden space-y-3 no-print">
+                                        {inspections.length === 0 ? (
+                                            <div className="text-center py-6 text-gray-400 text-sm bg-gray-50 rounded-xl border border-gray-200">目前尚無排定會勘檢查節點</div>
+                                        ) : (
+                                            [...inspections].sort((a,b) => (a.date > b.date ? 1 : -1)).map(insp => {
+                                                const linkedTask = tasks.find(t => t.id === insp.taskId);
+                                                return (
+                                                    <div key={`m-insp-${insp.id}`} className="bg-white border border-gray-300 rounded-xl p-3.5 shadow-sm space-y-2">
+                                                        <div className="flex justify-between items-start gap-2">
+                                                            <div>
+                                                                <span className="font-mono text-xs font-bold text-gray-500 block">{insp.date}</span>
+                                                                <h3 className="font-bold text-base text-gray-900">{insp.title}</h3>
+                                                            </div>
+                                                            <span className={`text-xs px-2.5 py-1 rounded-md font-bold shrink-0 ${
+                                                                insp.status === '已通過' ? 'bg-green-100 text-green-700' :
+                                                                insp.status === '待改善' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'
+                                                            }`}>
+                                                                {insp.status}
+                                                            </span>
+                                                        </div>
+                                                        <div className="flex flex-wrap gap-2 text-xs text-gray-600">
+                                                            <span className="bg-gray-100 border border-gray-200 px-2 py-0.5 rounded">{insp.type}</span>
+                                                            <span className="bg-gray-50 border border-gray-200 px-2 py-0.5 rounded">人員：{insp.inspector || "未指定"}</span>
+                                                            {linkedTask && <span className="bg-blue-50 text-blue-700 border border-blue-100 px-2 py-0.5 rounded">工項：{linkedTask.name}</span>}
+                                                        </div>
+                                                        {insp.notes && (
+                                                            <p className="text-xs text-gray-600 bg-gray-50 p-2 rounded-lg border border-gray-100 leading-relaxed">{insp.notes}</p>
+                                                        )}
+                                                        <div className="flex justify-end gap-2 pt-1 border-t border-gray-100">
+                                                            <button onClick={() => handleOpenEditInspection(insp)} className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs font-bold text-gray-700 flex items-center gap-1">
+                                                                <IconEdit /> 編輯
+                                                            </button>
+                                                            <button onClick={() => handleDeleteInspection(insp.id)} className="px-3 py-1.5 bg-red-50 hover:bg-red-100 rounded-lg text-xs font-bold text-red-600 flex items-center gap-1">
+                                                                <IconTrash2 /> 刪除
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })
+                                        )}
+                                    </div>
+
+                                    {/* 電腦版與列印用會勘節點表格 (≥ 768px) */}
+                                    <div className="hidden md:block overflow-x-auto custom-scrollbar border border-gray-300 rounded-lg shadow-sm">
                                         <table className="w-full text-sm text-left whitespace-nowrap">
                                             <thead className="bg-gray-100 text-gray-700 font-bold border-b border-gray-300">
                                                 <tr>
@@ -1386,7 +1679,7 @@
                                                         <td colSpan="8" className="text-center py-6 text-gray-400">目前尚無排定會勘檢查節點</td>
                                                     </tr>
                                                 ) : (
-                                                    inspections.sort((a,b) => (a.date > b.date ? 1 : -1)).map(insp => {
+                                                    [...inspections].sort((a,b) => (a.date > b.date ? 1 : -1)).map(insp => {
                                                         const linkedTask = tasks.find(t => t.id === insp.taskId);
                                                         return (
                                                             <tr key={insp.id} className="hover:bg-gray-50 transition bg-white">
