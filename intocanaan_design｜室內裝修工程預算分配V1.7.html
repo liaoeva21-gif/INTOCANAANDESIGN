@@ -2,7 +2,7 @@
 <html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>INTOCANAAN DESIGN | 預算分配模擬器</title>
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -36,31 +36,76 @@
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700;900&display=swap');
 
+        html, body {
+            max-width: 100%;
+            overflow-x: hidden;
+        }
+
         body {
             background-color: #ffffff;
             color: #111827;
+            padding-left: max(0.75rem, env(safe-area-inset-left));
+            padding-right: max(0.75rem, env(safe-area-inset-right));
+            padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
             -webkit-print-color-adjust: exact;
             print-color-adjust: exact;
+            -webkit-tap-highlight-color: transparent;
         }
 
-        /* Custom Range Slider */
+        @media (min-width: 640px) {
+            body {
+                padding-left: max(1.5rem, env(safe-area-inset-left));
+                padding-right: max(1.5rem, env(safe-area-inset-right));
+            }
+        }
+
+        @media (min-width: 768px) {
+            body {
+                padding: 2rem;
+            }
+        }
+
+        /* Custom Range Slider - Touch & Desktop Optimized */
         input[type=range] {
             -webkit-appearance: none;
+            appearance: none;
             background: transparent;
             width: 100%;
+            height: 28px;
+            touch-action: pan-y;
         }
         input[type=range]::-webkit-slider-thumb {
             -webkit-appearance: none;
-            height: 16px;
-            width: 16px;
+            height: 20px;
+            width: 20px;
             border-radius: 50%;
             background: #111827;
             cursor: pointer;
-            margin-top: -6px;
+            margin-top: -8px;
             border: 2px solid #ffffff;
-            box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+            box-shadow: 0 1px 4px rgba(0,0,0,0.35);
+            transition: transform 0.1s ease;
+        }
+        input[type=range]:not(:disabled):active::-webkit-slider-thumb {
+            transform: scale(1.15);
         }
         input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #e5e7eb;
+            border-radius: 2px;
+        }
+        input[type=range]::-moz-range-thumb {
+            height: 20px;
+            width: 20px;
+            border-radius: 50%;
+            background: #111827;
+            cursor: pointer;
+            border: 2px solid #ffffff;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.35);
+        }
+        input[type=range]::-moz-range-track {
             width: 100%;
             height: 4px;
             cursor: pointer;
@@ -72,6 +117,26 @@
             cursor: not-allowed;
             box-shadow: none;
         }
+        input[type=range]:disabled::-moz-range-thumb {
+            background: #9ca3af;
+            cursor: not-allowed;
+            box-shadow: none;
+        }
+
+        @media (min-width: 1024px) {
+            input[type=range] {
+                height: 22px;
+            }
+            input[type=range]::-webkit-slider-thumb {
+                height: 16px;
+                width: 16px;
+                margin-top: -6px;
+            }
+            input[type=range]::-moz-range-thumb {
+                height: 16px;
+                width: 16px;
+            }
+        }
 
         /* Clean number input */
         input[type=number]::-webkit-inner-spin-button, 
@@ -81,227 +146,573 @@
         }
         input[type=number] { -moz-appearance: textfield; }
 
-        /* Print Styles */
+        /* Print-only helper (hidden on screen) */
+        .print-only-block,
+        .print-only-inline,
+        .print-only-flex,
+        .print-only-row {
+            display: none;
+        }
+
+        /* ============================================================
+           Print & PDF Export Styles (A4 Two-Page Clean Layout)
+           ============================================================ */
+        @page {
+            size: A4 portrait;
+            margin: 13mm 14mm 14mm 14mm;
+        }
+
         @media print {
-            body { padding: 0; margin: 0; }
-            .print\:hidden { display: none !important; }
-            .print\:w-full { width: 100% !important; }
-            .print\:border-none { border: none !important; }
-            .print\:text-black { color: #000 !important; }
-            .shadow-sm, .shadow-lg, .shadow-xl { box-shadow: none !important; }
-            .print-page-break { page-break-before: always; break-before: page; }
-            thead { background-color: #111827 !important; color: #ffffff !important; }
-            th { color: #ffffff !important; }
-            input[type=number], input[type=text] { 
-                border: none; background: transparent; padding: 0; margin: 0; text-align: right;
+            html, body {
+                width: 100% !important;
+                max-width: 100% !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                background: #ffffff !important;
+                color: #111827 !important;
+                font-variant-numeric: tabular-nums !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
             }
-            #budgetTableBody tr { break-inside: avoid; }
+
+            /* Strict Removal of All Interactive Buttons, Controls & Action Columns */
+            .no-print,
+            .print\:hidden,
+            button,
+            input[type="range"],
+            input[type="file"],
+            .col-action,
+            .item-actions,
+            .item-badges,
+            #cloudModal,
+            #leftSummaryCol,
+            #customItemSection {
+                display: none !important;
+            }
+
+            .print-only-block { display: block !important; }
+            .print-only-inline { display: inline-block !important; }
+            .print-only-flex { display: flex !important; }
+            .print-only-row { display: table-row !important; }
+
+            .shadow-xs, .shadow-sm, .shadow-lg, .shadow-xl { box-shadow: none !important; }
+
+            /* Page 1: Header + Project & Financial Summary + Chart */
+            #appContainer {
+                max-width: 100% !important;
+                display: block !important;
+            }
+            #appContainer > * {
+                margin-top: 0 !important;
+            }
+
+            #pageOneSection {
+                display: block !important;
+                width: 100% !important;
+                break-inside: avoid !important;
+                page-break-inside: avoid !important;
+            }
+
+            header {
+                padding-top: 4px !important;
+                padding-bottom: 12px !important;
+                margin-bottom: 14px !important;
+                border-bottom: 1px solid #e5e7eb !important;
+            }
+            header h1 {
+                font-size: 21pt !important;
+                letter-spacing: 0.22em !important;
+                line-height: 1.3 !important;
+            }
+            header p {
+                font-size: 9.5pt !important;
+                letter-spacing: 0.14em !important;
+            }
+
+            /* Print Project Metadata & Overall Cost Card */
+            #printOverviewCard {
+                border: 1px solid #d1d5db !important;
+                border-radius: 4px !important;
+                padding: 15px 20px !important;
+                background-color: #ffffff !important;
+                margin-bottom: 16px !important;
+                break-inside: avoid !important;
+            }
+            .print-meta-grid {
+                display: grid !important;
+                grid-template-columns: 2.1fr 0.9fr 1.2fr !important;
+                gap: 20px !important;
+                padding-bottom: 13px !important;
+                border-bottom: 1px solid #e5e7eb !important;
+            }
+            .print-meta-label {
+                font-size: 8.5pt !important;
+                color: #6b7280 !important;
+                letter-spacing: 0.06em !important;
+                margin-bottom: 5px !important;
+            }
+            .print-meta-value {
+                font-size: 11.5pt !important;
+                font-weight: 700 !important;
+                color: #111827 !important;
+                letter-spacing: 0.04em !important;
+                line-height: 1.45 !important;
+            }
+            .print-financial-grid {
+                display: grid !important;
+                grid-template-columns: 1.5fr 1fr 1fr 1fr !important;
+                gap: 16px !important;
+                padding-top: 13px !important;
+                align-items: end !important;
+            }
+            .print-gross-value {
+                font-size: 17.5pt !important;
+                font-weight: 900 !important;
+                color: #111827 !important;
+                letter-spacing: 0.04em !important;
+                line-height: 1.25 !important;
+            }
+            .print-sub-value {
+                font-size: 10.5pt !important;
+                font-weight: 700 !important;
+                color: #111827 !important;
+                letter-spacing: 0.04em !important;
+                line-height: 1.35 !important;
+            }
+            .print-currency-gap {
+                display: inline-block !important;
+                margin-right: 0.42em !important;
+            }
+            .print-unit-gap {
+                display: inline-block !important;
+                margin-left: 0.32em !important;
+            }
+
+            /* Overview Grid & Chart on Page 1 */
+            #overviewGrid {
+                display: block !important;
+                width: 100% !important;
+                margin: 0 !important;
+            }
+            #chartPanel {
+                display: block !important;
+                width: 100% !important;
+                padding: 15px 18px !important;
+                border: 1px solid #e5e7eb !important;
+                border-radius: 4px !important;
+                background-color: #fafafa !important;
+                break-inside: avoid !important;
+            }
+            #chartContainer {
+                width: 100% !important;
+                height: 315px !important;
+            }
+
+            /* Page 2: Budget Detail Table (Forced Page Break) */
+            #tableSection {
+                display: block !important;
+                width: 100% !important;
+                padding-top: 0 !important;
+                margin-top: 0 !important;
+                page-break-before: always !important;
+                break-before: page !important;
+            }
+
+            table.budget-print-table {
+                display: table !important;
+                width: 100% !important;
+                table-layout: fixed !important;
+                border-collapse: collapse !important;
+                border: 1px solid #d1d5db !important;
+            }
+            table.budget-print-table thead {
+                display: table-header-group !important;
+                background-color: #111827 !important;
+                color: #ffffff !important;
+            }
+            table.budget-print-table tbody {
+                display: table-row-group !important;
+            }
+            table.budget-print-table tr:not(.no-print) {
+                display: table-row !important;
+                border: 0 !important;
+                border-bottom: 1px solid #e5e7eb !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                border-radius: 0 !important;
+                background-color: #ffffff !important;
+                opacity: 1 !important;
+                break-inside: avoid !important;
+                page-break-inside: avoid !important;
+            }
+            table.budget-print-table tr.is-disabled-print {
+                color: #9ca3af !important;
+                background-color: #fafafa !important;
+            }
+            table.budget-print-table tr.print-subtotal-row {
+                background-color: #f3f4f6 !important;
+                border-top: 1.5px solid #111827 !important;
+                border-bottom: 1px solid #d1d5db !important;
+            }
+            table.budget-print-table tr.print-extra-row {
+                background-color: #f9fafb !important;
+                border-bottom: 1px solid #e5e7eb !important;
+            }
+            table.budget-print-table tr.print-grandtotal-row {
+                background-color: #111827 !important;
+                color: #ffffff !important;
+                border-top: 1.5px solid #111827 !important;
+            }
+            table.budget-print-table th:not(.no-print),
+            table.budget-print-table td:not(.no-print) {
+                display: table-cell !important;
+                vertical-align: middle !important;
+                margin: 0 !important;
+                border: 0 !important;
+                word-wrap: break-word !important;
+                overflow-wrap: break-word !important;
+            }
+
+            /* Explicit 5-Column Alignment & Spacious Typography */
+            table.budget-print-table .col-idx {
+                width: 7% !important;
+                text-align: center !important;
+                padding: 9px 6px !important;
+                font-size: 9pt !important;
+                letter-spacing: 0.05em !important;
+            }
+            table.budget-print-table .col-name {
+                width: 22% !important;
+                text-align: left !important;
+                padding: 9px 10px !important;
+                font-size: 9.2pt !important;
+                line-height: 1.55 !important;
+                letter-spacing: 0.03em !important;
+            }
+            table.budget-print-table .col-desc {
+                width: 39% !important;
+                text-align: left !important;
+                padding: 9px 12px !important;
+                font-size: 8.5pt !important;
+                line-height: 1.65 !important;
+                letter-spacing: 0.025em !important;
+                color: #374151 !important;
+            }
+            table.budget-print-table tr.is-disabled-print .col-desc {
+                color: #9ca3af !important;
+            }
+            table.budget-print-table tr.print-grandtotal-row .col-desc {
+                color: #d1d5db !important;
+            }
+            table.budget-print-table .col-ratio {
+                width: 14% !important;
+                text-align: right !important;
+                padding: 9px 12px !important;
+                font-size: 9.2pt !important;
+                letter-spacing: 0.04em !important;
+                white-space: nowrap !important;
+            }
+            table.budget-print-table .col-amount {
+                width: 18% !important;
+                text-align: right !important;
+                padding: 9px 14px !important;
+                font-size: 9.2pt !important;
+                letter-spacing: 0.04em !important;
+                white-space: nowrap !important;
+            }
+            table.budget-print-table thead th:not(.no-print) {
+                padding-top: 10px !important;
+                padding-bottom: 10px !important;
+                font-size: 8.8pt !important;
+                font-weight: 600 !important;
+                letter-spacing: 0.06em !important;
+                color: #ffffff !important;
+            }
         }
     </style>
 </head>
-<body class="min-h-screen p-4 md:p-8 font-sans">
+<body class="min-h-screen pt-3 sm:pt-5 md:p-8 font-sans">
 
-    <div class="max-w-[1400px] mx-auto space-y-12">
+    <div id="appContainer" class="max-w-[1400px] mx-auto space-y-8 md:space-y-12">
         
-        <!-- Header -->
-        <header class="text-center pt-8 pb-4 relative">
-            <h1 class="text-3xl md:text-4xl tracking-[0.2em] font-medium text-brand-black uppercase">INTOCANAAN DESIGN</h1>
-            <div class="w-12 h-[2px] bg-brand-black mx-auto mt-6 mb-4"></div>
-            <p class="text-brand-gray text-sm tracking-[0.1em]">室內裝修工程預算分配</p>
-            
-            <!-- Cloud Status & Google Login Button -->
-            <div class="absolute top-0 right-0 flex items-center gap-3 print:hidden">
-                <div class="flex items-center gap-2 px-3 py-1 bg-gray-50 rounded-full text-xs font-medium border border-gray-200">
-                    <i data-lucide="cloud" id="cloudIcon" class="w-4 h-4 text-gray-400"></i>
-                    <span id="cloudStatusText" class="text-gray-500 tracking-wider">未連線</span>
-                </div>
-                <button id="authBtn" onclick="handleGoogleAuth()" class="px-4 py-1.5 bg-[#4285F4] text-white rounded text-xs tracking-widest hover:bg-blue-600 transition flex items-center gap-2 shadow-sm">
-                    <i data-lucide="log-in" class="w-3 h-3"></i> <span id="authBtnText">Google 授權登入</span>
-                </button>
-            </div>
-        </header>
+        <!-- Page 1 Wrapper (Header + Overview + Bar Chart) -->
+        <div id="pageOneSection" class="space-y-8 md:space-y-10">
 
-        <!-- Main Layout Grid -->
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-10">
-            
-            <!-- Left Column: Inputs & Total -->
-            <div class="lg:col-span-4 space-y-8 flex flex-col justify-center">
+            <!-- Header -->
+            <header class="text-center pt-2 lg:pt-8 pb-2 md:pb-4 relative">
+                <!-- Cloud Status & Google Login Button (Hidden on Print) -->
+                <div class="no-print flex flex-wrap items-center justify-end gap-2 sm:gap-3 mb-5 lg:mb-0 lg:absolute lg:top-0 lg:right-0">
+                    <div class="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 bg-gray-50 rounded-full text-xs font-medium border border-gray-200">
+                        <i data-lucide="cloud" id="cloudIcon" class="w-3.5 h-3.5 sm:w-4 sm:h-4 text-gray-400 shrink-0"></i>
+                        <span id="cloudStatusText" class="text-gray-500 tracking-wider whitespace-nowrap">未連線</span>
+                    </div>
+                    <button id="authBtn" onclick="handleGoogleAuth()" class="px-3 sm:px-4 py-1.5 min-h-[34px] bg-[#4285F4] text-white rounded text-xs tracking-wider sm:tracking-widest hover:bg-blue-600 active:bg-blue-700 transition flex items-center gap-1.5 sm:gap-2 shadow-sm whitespace-nowrap">
+                        <i data-lucide="log-in" class="w-3.5 h-3.5 shrink-0"></i> <span id="authBtnText">Google 授權登入</span>
+                    </button>
+                </div>
+
+                <h1 class="text-2xl sm:text-3xl md:text-4xl tracking-[0.14em] sm:tracking-[0.2em] font-medium text-brand-black uppercase break-words px-2">INTOCANAAN DESIGN</h1>
+                <div class="w-12 h-[2px] bg-brand-black mx-auto mt-4 sm:mt-6 mb-3 sm:mb-4"></div>
+                <p class="text-brand-gray text-xs sm:text-sm tracking-[0.12em]">室內裝修工程預算分配</p>
+            </header>
+
+            <!-- Print-Only Page 1 Executive Project & Overall Cost Card -->
+            <section id="printOverviewCard" class="print-only-block" aria-label="專案資訊與整體費用總覽">
+                <div class="print-meta-grid">
+                    <div>
+                        <div class="print-meta-label">專案名稱</div>
+                        <div id="printProjectName" class="print-meta-value">新建裝修專案</div>
+                    </div>
+                    <div style="text-align: right;">
+                        <div class="print-meta-label">實際裝修坪數</div>
+                        <div class="print-meta-value"><span id="printArea">24</span><span class="print-unit-gap" style="font-size: 9.5pt; font-weight: 500;">坪</span></div>
+                    </div>
+                    <div style="text-align: right;">
+                        <div class="print-meta-label">工程基礎單價（未稅）</div>
+                        <div class="print-meta-value"><span class="print-currency-gap">NT$</span><span id="printUnitPrice">9,000</span><span class="print-unit-gap" style="font-size: 9pt; font-weight: 400; color: #4b5563;">/ 坪</span></div>
+                    </div>
+                </div>
+                <div class="print-financial-grid">
+                    <div>
+                        <div class="print-meta-label">專案總承攬金額（含稅含管）</div>
+                        <div class="print-gross-value"><span class="print-currency-gap">NT$</span><span id="printGrossTotal">0</span></div>
+                    </div>
+                    <div style="text-align: right;">
+                        <div class="print-meta-label">工程造價（未稅）</div>
+                        <div class="print-sub-value"><span class="print-currency-gap">NT$</span><span id="printNetTotal">0</span></div>
+                    </div>
+                    <div style="text-align: right;">
+                        <div class="print-meta-label">工程監管費（10%）</div>
+                        <div class="print-sub-value"><span class="print-currency-gap">NT$</span><span id="printManagement">0</span></div>
+                    </div>
+                    <div style="text-align: right;">
+                        <div class="print-meta-label">營業稅（5%）</div>
+                        <div class="print-sub-value"><span class="print-currency-gap">NT$</span><span id="printTax">0</span></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Main Layout Grid -->
+            <div id="overviewGrid" class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10">
                 
-                <!-- Project Name Input -->
-                <div class="space-y-3">
-                    <div class="flex justify-between items-end">
-                        <label class="text-sm font-bold text-brand-black tracking-wide">專案名稱</label>
-                        <input type="text" id="projectName" value="新建裝修專案" onchange="updateState()" placeholder="請輸入專案名稱" class="text-xl font-bold text-right w-56 focus:outline-none bg-transparent print:border-none border-b border-gray-300 placeholder-gray-300"/>
-                    </div>
-                </div>
-
-                <!-- Preset Types -->
-                <div class="space-y-3 print:hidden">
-                    <label class="text-sm font-bold text-brand-black tracking-wide">專案類型 (套用預設配比)</label>
-                    <div class="grid grid-cols-1 gap-2">
-                        <button onclick="applyPreset('new')" id="btnPreset-new" class="preset-btn text-left px-4 py-3 border border-brand-black ring-1 ring-brand-black bg-gray-50 rounded-md hover:bg-gray-50 transition-all">
-                            <div class="font-bold text-brand-black flex justify-between items-center">
-                                <span>A. 新成屋</span>
-                                <span class="text-xs font-normal text-brand-gray bg-white px-2 py-1 rounded border border-gray-200">預設: $9,000/坪</span>
-                            </div>
-                        </button>
-                        <button onclick="applyPreset('old')" id="btnPreset-old" class="preset-btn text-left px-4 py-3 border border-gray-300 rounded-md hover:bg-gray-50 transition-all">
-                            <div class="font-bold text-brand-black flex justify-between items-center">
-                                <span>B. 老屋翻新</span>
-                                <span class="text-xs font-normal text-brand-gray bg-white px-2 py-1 rounded border border-gray-200">預設: $10,000/坪</span>
-                            </div>
-                        </button>
-                        <button onclick="applyPreset('com')" id="btnPreset-com" class="preset-btn text-left px-4 py-3 border border-gray-300 rounded-md hover:bg-gray-50 transition-all">
-                            <div class="font-bold text-brand-black flex justify-between items-center">
-                                <span>C. 商空 / 辦公空間</span>
-                                <span class="text-xs font-normal text-brand-gray bg-white px-2 py-1 rounded border border-gray-200">預設: $10,000/坪</span>
-                            </div>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Area & Price Inputs -->
-                <div class="space-y-3">
-                    <div class="flex justify-between items-end">
-                        <label class="text-sm font-bold text-brand-black tracking-wide">實際裝修坪數</label>
-                        <div class="flex items-baseline gap-1">
-                            <input type="number" id="area" value="24" min="1" onchange="updateState()" class="text-xl font-bold text-right w-20 focus:outline-none bg-transparent print:border-none border-b border-gray-300"/>
-                            <span class="text-sm font-bold text-brand-black">坪</span>
-                        </div>
-                    </div>
-                    <input type="range" id="areaSlider" min="10" max="100" step="1" value="24" oninput="document.getElementById('area').value=this.value; updateState();" class="print:hidden"/>
-                </div>
-
-                <div class="space-y-3">
-                    <div class="flex justify-between items-end">
-                        <label class="text-sm font-bold text-brand-black tracking-wide">工程基礎單價 (未稅)</label>
-                        <div class="flex items-baseline gap-1">
-                            <input type="number" id="unitPriceInput" value="9000" min="1000" step="1000" onchange="updateUnitPrice(this.value)" class="text-xl font-bold text-right w-28 focus:outline-none bg-transparent print:border-none border-b border-gray-300"/>
-                            <span class="text-sm font-bold text-brand-black">元/坪</span>
-                        </div>
-                    </div>
-                    <input type="range" id="unitPriceSlider" min="1000" max="200000" step="1000" value="9000" oninput="updateUnitPrice(this.value)" class="print:hidden"/>
-                </div>
-
-                <!-- Total Summary -->
-                <div class="pt-10 border-t border-gray-200">
-                    <p class="text-sm text-brand-gray font-medium mb-2 tracking-wide">專案總承攬金額 (含稅含管)</p>
-                    <div class="flex items-baseline gap-2 text-brand-black">
-                        <span class="text-3xl font-black">NT$</span>
-                        <span id="sumGrossTotal" class="text-5xl md:text-6xl font-black tracking-tight">0</span>
-                    </div>
-                </div>
-
-                <!-- Sub Summaries & Actions -->
-                <div class="pt-6 space-y-6">
-                    <div class="grid grid-cols-3 gap-4">
-                        <div><p class="text-xs text-brand-gray mb-1">工程造價</p><p id="sumNetTotal" class="text-lg font-bold">NT$0</p></div>
-                        <div><p class="text-xs text-brand-gray mb-1">監管費(10%)</p><p id="sumManagement" class="text-lg font-bold">NT$0</p></div>
-                        <div><p class="text-xs text-brand-gray mb-1">營業稅(5%)</p><p id="sumTax" class="text-lg font-bold">NT$0</p></div>
-                    </div>
+                <!-- Left Column: Interactive Inputs, Summary & Action Buttons (Hidden on Print) -->
+                <div id="leftSummaryCol" class="no-print lg:col-span-4 space-y-6 sm:space-y-8 flex flex-col justify-center min-w-0">
                     
-                    <!-- 本機匯出入與列印 -->
-                    <div class="grid grid-cols-2 gap-4 pt-4 print:hidden">
-                        <button onclick="window.print()" class="w-full py-4 px-4 border border-brand-black text-brand-black text-sm font-medium tracking-widest hover:bg-gray-50 transition-colors flex items-center justify-center gap-2">
-                            <i data-lucide="printer" class="w-4 h-4"></i> 列印 PDF
-                        </button>
-                        <button onclick="exportToCSV()" class="w-full py-4 px-4 border border-brand-black text-brand-black text-sm font-medium tracking-widest hover:bg-gray-50 transition-colors flex items-center justify-center gap-2">
-                            <i data-lucide="download" class="w-4 h-4"></i> 匯出 CSV
-                        </button>
-                        <button onclick="exportToLocalJSON()" class="w-full py-4 px-4 border border-brand-black text-brand-black text-sm font-medium tracking-widest hover:bg-gray-50 transition-colors flex items-center justify-center gap-2">
-                            <i data-lucide="save" class="w-4 h-4"></i> 本機備份
-                        </button>
-                        <div class="relative w-full">
-                            <input type="file" id="importJsonInput" accept=".json" class="hidden" onchange="importFromLocalJSON(event)">
-                            <button onclick="document.getElementById('importJsonInput').click()" class="w-full h-full py-4 px-4 border border-brand-black text-brand-black text-sm font-medium tracking-widest hover:bg-gray-50 transition-colors flex items-center justify-center gap-2">
-                                <i data-lucide="folder-open" class="w-4 h-4"></i> 載入本機
+                    <!-- Project Name Input -->
+                    <div class="space-y-2">
+                        <div class="flex flex-col sm:flex-row sm:justify-between sm:items-end gap-1.5 sm:gap-3">
+                            <label for="projectName" class="text-sm font-bold text-brand-black tracking-wide shrink-0">專案名稱</label>
+                            <input type="text" id="projectName" value="新建裝修專案" maxlength="100" onchange="updateState()" placeholder="請輸入專案名稱" class="text-lg sm:text-xl font-bold text-left sm:text-right w-full sm:w-56 min-w-0 py-1 focus:outline-none focus:border-brand-black bg-transparent border-b border-gray-300 placeholder-gray-300"/>
+                        </div>
+                    </div>
+
+                    <!-- Preset Types -->
+                    <div class="space-y-2.5 sm:space-y-3">
+                        <label class="text-sm font-bold text-brand-black tracking-wide block">專案類型 (套用預設配比)</label>
+                        <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-1 gap-2">
+                            <button onclick="applyPreset('new')" id="btnPreset-new" class="preset-btn text-left px-3.5 sm:px-4 py-3 min-h-[48px] border border-brand-black ring-1 ring-brand-black bg-gray-50 rounded-md hover:bg-gray-50 active:bg-gray-100 transition-all">
+                                <div class="font-bold text-sm sm:text-base text-brand-black flex flex-wrap justify-between items-center gap-1.5">
+                                    <span>A. 新成屋</span>
+                                    <span class="text-xs font-normal text-brand-gray bg-white px-2 py-0.5 sm:py-1 rounded border border-gray-200 whitespace-nowrap">預設: $9,000/坪</span>
+                                </div>
+                            </button>
+                            <button onclick="applyPreset('old')" id="btnPreset-old" class="preset-btn text-left px-3.5 sm:px-4 py-3 min-h-[48px] border border-gray-300 rounded-md hover:bg-gray-50 active:bg-gray-100 transition-all">
+                                <div class="font-bold text-sm sm:text-base text-brand-black flex flex-wrap justify-between items-center gap-1.5">
+                                    <span>B. 老屋翻新</span>
+                                    <span class="text-xs font-normal text-brand-gray bg-white px-2 py-0.5 sm:py-1 rounded border border-gray-200 whitespace-nowrap">預設: $10,000/坪</span>
+                                </div>
+                            </button>
+                            <button onclick="applyPreset('com')" id="btnPreset-com" class="preset-btn text-left px-3.5 sm:px-4 py-3 min-h-[48px] border border-gray-300 rounded-md hover:bg-gray-50 active:bg-gray-100 transition-all">
+                                <div class="font-bold text-sm sm:text-base text-brand-black flex flex-wrap justify-between items-center gap-1.5">
+                                    <span>C. 商空 / 辦公空間</span>
+                                    <span class="text-xs font-normal text-brand-gray bg-white px-2 py-0.5 sm:py-1 rounded border border-gray-200 whitespace-nowrap">預設: $10,000/坪</span>
+                                </div>
                             </button>
                         </div>
                     </div>
-                    
-                    <!-- 雲端同步 (Google Drive) -->
-                    <div class="grid grid-cols-2 gap-4 pt-4 border-t border-gray-200 print:hidden">
-                        <button onclick="saveToGoogleDrive()" class="w-full py-4 px-4 bg-brand-black text-white text-sm font-medium tracking-widest hover:bg-gray-800 transition-colors flex items-center justify-center gap-2">
-                            <i data-lucide="cloud-upload" class="w-4 h-4"></i> 儲存至雲端硬碟
-                        </button>
-                        <button onclick="openCloudModal()" class="w-full py-4 px-4 bg-brand-black text-white text-sm font-medium tracking-widest hover:bg-gray-800 transition-colors flex items-center justify-center gap-2">
-                            <i data-lucide="library" class="w-4 h-4"></i> 雲端專案庫
-                        </button>
+
+                    <!-- Area & Price Inputs -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 gap-6">
+                        <div class="space-y-2">
+                            <div class="flex flex-wrap justify-between items-end gap-2">
+                                <label for="area" class="text-sm font-bold text-brand-black tracking-wide">實際裝修坪數</label>
+                                <div class="flex items-baseline gap-1">
+                                    <input type="number" id="area" value="24" min="1" max="100000" step="any" inputmode="decimal" onchange="updateState()" class="text-lg sm:text-xl font-bold text-right w-24 py-0.5 focus:outline-none focus:border-brand-black bg-transparent border-b border-gray-300 tabular-nums"/>
+                                    <span class="text-sm font-bold text-brand-black">坪</span>
+                                </div>
+                            </div>
+                            <input type="range" id="areaSlider" min="10" max="100" step="1" value="24" oninput="document.getElementById('area').value=this.value; updateState();"/>
+                        </div>
+
+                        <div class="space-y-2">
+                            <div class="flex flex-wrap justify-between items-end gap-2">
+                                <label for="unitPriceInput" class="text-sm font-bold text-brand-black tracking-wide">工程基礎單價 (未稅)</label>
+                                <div class="flex items-baseline gap-1">
+                                    <input type="number" id="unitPriceInput" value="9000" min="1" max="10000000" step="1000" inputmode="numeric" onchange="updateUnitPrice(this.value)" class="text-lg sm:text-xl font-bold text-right w-28 sm:w-32 py-0.5 focus:outline-none focus:border-brand-black bg-transparent border-b border-gray-300 tabular-nums"/>
+                                    <span class="text-sm font-bold text-brand-black">元/坪</span>
+                                </div>
+                            </div>
+                            <input type="range" id="unitPriceSlider" min="1000" max="200000" step="1000" value="9000" oninput="updateUnitPrice(this.value)"/>
+                        </div>
                     </div>
+
+                    <!-- Total Summary -->
+                    <div class="pt-6 sm:pt-10 border-t border-gray-200">
+                        <p class="text-xs sm:text-sm text-brand-gray font-medium mb-2 tracking-wide">專案總承攬金額 (含稅含管)</p>
+                        <div class="flex flex-wrap items-baseline gap-1.5 sm:gap-2 text-brand-black">
+                            <span class="text-xl sm:text-2xl md:text-3xl font-black">NT$</span>
+                            <span id="sumGrossTotal" class="text-3xl sm:text-4xl md:text-5xl xl:text-6xl font-black tracking-tight tabular-nums break-all">0</span>
+                        </div>
+                    </div>
+
+                    <!-- Sub Summaries & Actions -->
+                    <div class="pt-4 sm:pt-6 space-y-6">
+                        <div class="grid grid-cols-1 min-[380px]:grid-cols-3 gap-3 sm:gap-4 bg-gray-50/70 sm:bg-transparent p-3 sm:p-0 rounded-lg sm:rounded-none">
+                            <div class="min-w-0">
+                                <p class="text-xs text-brand-gray mb-0.5 sm:mb-1">工程造價</p>
+                                <p id="sumNetTotal" class="text-sm sm:text-base md:text-lg font-bold tabular-nums break-words">NT$ 0</p>
+                            </div>
+                            <div class="min-w-0">
+                                <p class="text-xs text-brand-gray mb-0.5 sm:mb-1">監管費(10%)</p>
+                                <p id="sumManagement" class="text-sm sm:text-base md:text-lg font-bold tabular-nums break-words">NT$ 0</p>
+                            </div>
+                            <div class="min-w-0">
+                                <p class="text-xs text-brand-gray mb-0.5 sm:mb-1">營業稅(5%)</p>
+                                <p id="sumTax" class="text-sm sm:text-base md:text-lg font-bold tabular-nums break-words">NT$ 0</p>
+                            </div>
+                        </div>
+                        
+                        <!-- 本機匯出入與列印 -->
+                        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2.5 sm:gap-3 lg:gap-4 pt-2 sm:pt-4">
+                            <button onclick="printBudgetPDF()" class="w-full min-h-[48px] py-3 sm:py-4 px-2.5 sm:px-4 border border-brand-black text-brand-black text-xs sm:text-sm font-medium tracking-wider sm:tracking-widest hover:bg-gray-50 active:bg-gray-100 transition-colors flex items-center justify-center gap-1.5 sm:gap-2">
+                                <i data-lucide="printer" class="w-4 h-4 shrink-0"></i> <span>列印 PDF</span>
+                            </button>
+                            <button onclick="exportToCSV()" class="w-full min-h-[48px] py-3 sm:py-4 px-2.5 sm:px-4 border border-brand-black text-brand-black text-xs sm:text-sm font-medium tracking-wider sm:tracking-widest hover:bg-gray-50 active:bg-gray-100 transition-colors flex items-center justify-center gap-1.5 sm:gap-2">
+                                <i data-lucide="download" class="w-4 h-4 shrink-0"></i> <span>匯出 CSV</span>
+                            </button>
+                            <button onclick="exportToLocalJSON()" class="w-full min-h-[48px] py-3 sm:py-4 px-2.5 sm:px-4 border border-brand-black text-brand-black text-xs sm:text-sm font-medium tracking-wider sm:tracking-widest hover:bg-gray-50 active:bg-gray-100 transition-colors flex items-center justify-center gap-1.5 sm:gap-2">
+                                <i data-lucide="save" class="w-4 h-4 shrink-0"></i> <span>本機備份</span>
+                            </button>
+                            <div class="relative w-full">
+                                <input type="file" id="importJsonInput" accept=".json" class="hidden" onchange="importFromLocalJSON(event)">
+                                <button onclick="document.getElementById('importJsonInput').click()" class="w-full h-full min-h-[48px] py-3 sm:py-4 px-2.5 sm:px-4 border border-brand-black text-brand-black text-xs sm:text-sm font-medium tracking-wider sm:tracking-widest hover:bg-gray-50 active:bg-gray-100 transition-colors flex items-center justify-center gap-1.5 sm:gap-2">
+                                    <i data-lucide="folder-open" class="w-4 h-4 shrink-0"></i> <span>載入本機</span>
+                                </button>
+                            </div>
+                        </div>
+                        
+                        <!-- 雲端同步 (Google Drive) -->
+                        <div class="grid grid-cols-2 gap-2.5 sm:gap-4 pt-3 sm:pt-4 border-t border-gray-200">
+                            <button id="saveDriveBtn" onclick="saveToGoogleDrive(this)" class="w-full min-h-[48px] py-3 sm:py-4 px-2.5 sm:px-4 bg-brand-black text-white text-xs sm:text-sm font-medium tracking-wider sm:tracking-widest hover:bg-gray-800 active:bg-gray-900 transition-colors flex items-center justify-center gap-1.5 sm:gap-2">
+                                <i data-lucide="cloud-upload" class="w-4 h-4 shrink-0"></i> <span>儲存至雲端硬碟</span>
+                            </button>
+                            <button onclick="openCloudModal()" class="w-full min-h-[48px] py-3 sm:py-4 px-2.5 sm:px-4 bg-brand-black text-white text-xs sm:text-sm font-medium tracking-wider sm:tracking-widest hover:bg-gray-800 active:bg-gray-900 transition-colors flex items-center justify-center gap-1.5 sm:gap-2">
+                                <i data-lucide="library" class="w-4 h-4 shrink-0"></i> <span>雲端專案庫</span>
+                            </button>
+                        </div>
+                    </div>
+
                 </div>
 
-            </div>
-
-            <!-- Right Column: Bar Chart -->
-            <div class="lg:col-span-8 bg-gray-50/50 p-6 rounded-xl border border-gray-100 flex items-end">
-                <div class="w-full h-[400px] relative">
-                    <canvas id="barChart"></canvas>
+                <!-- Right Column: Bar Chart (Remains Visible on Page 1 of Print) -->
+                <div id="chartPanel" class="lg:col-span-8 bg-gray-50/50 p-3 sm:p-5 md:p-6 rounded-xl border border-gray-100 flex flex-col justify-between min-w-0">
+                    <div class="print-only-flex justify-between items-center mb-3 pb-2 border-b border-gray-200">
+                        <span style="font-size: 9.5pt; font-weight: 700; letter-spacing: 0.08em; color: #111827;">各工項預算分配視覺分佈圖</span>
+                        <span style="font-size: 8.5pt; color: #6b7280; letter-spacing: 0.04em;">單位：新臺幣（TWD / 未稅）</span>
+                    </div>
+                    <div id="chartContainer" class="w-full h-[460px] md:h-[420px] lg:h-[440px] relative min-w-0">
+                        <canvas id="barChart"></canvas>
+                    </div>
                 </div>
             </div>
         </div>
 
-        <!-- Table Section -->
-        <div class="pt-8 print:pt-0 print-page-break">
-            <div class="overflow-x-auto">
-                <table class="w-full text-left border-collapse min-w-[800px]">
-                    <thead class="bg-brand-black text-white text-sm tracking-wider">
+        <!-- Page 2 Section: Budget Detail Table (No Action/Lock Buttons in Print) -->
+        <div id="tableSection" class="pt-4 sm:pt-8 print:pt-0 print-page-break">
+            <!-- Print-Only Page 2 Running Header -->
+            <div class="print-only-flex justify-between items-baseline mb-3 pb-2 border-b border-gray-300">
+                <div style="font-size: 11pt; font-weight: 700; letter-spacing: 0.1em; color: #111827;">工程預算分配明細表</div>
+                <div style="font-size: 8.5pt; color: #4b5563; letter-spacing: 0.03em;">
+                    專案：<span id="printTableProjectName" style="font-weight: 700; color: #111827;">新建裝修專案</span>
+                    <span style="margin: 0 0.6em; color: #d1d5db;">|</span>
+                    面積：<span id="printTableArea" style="font-weight: 700; color: #111827;">24</span> 坪
+                    <span style="margin: 0 0.6em; color: #d1d5db;">|</span>
+                    總承攬金額：NT$ <span id="printTableGrossTotal" style="font-weight: 700; color: #111827;">0</span>
+                </div>
+            </div>
+
+            <div class="no-print flex items-center justify-between mb-3 lg:hidden">
+                <h2 class="text-sm font-bold text-brand-black tracking-wider">工程預算明細配置</h2>
+                <span class="text-xs text-brand-gray">拖曳滑桿或輸入數值即時分配</span>
+            </div>
+
+            <div class="w-full">
+                <table class="budget-print-table w-full text-left border-collapse block lg:table">
+                    <thead class="hidden lg:table-header-group bg-brand-black text-white text-sm tracking-wider">
                         <tr>
-                            <th class="py-4 px-6 font-medium w-16 text-center">項次</th>
-                            <th class="py-4 px-6 font-medium w-48">工程項目</th>
-                            <th class="py-4 px-6 font-medium">工程規畫重點與執行細節</th>
-                            <th class="py-4 px-6 font-medium w-48 text-right print:w-24">預算配比 (%)</th>
-                            <th class="py-4 px-6 font-medium text-right w-40">預算分配 (TWD)</th>
-                            <th class="py-4 px-6 font-medium text-center w-20 print:hidden">操作</th>
+                            <th class="col-idx py-4 px-4 xl:px-6 font-medium w-16 text-center">項次</th>
+                            <th class="col-name py-4 px-4 xl:px-6 font-medium w-48">工程項目</th>
+                            <th class="col-desc py-4 px-4 xl:px-6 font-medium">工程規畫重點與執行細節</th>
+                            <th class="col-ratio py-4 px-4 xl:px-6 font-medium w-48 text-right">預算配比 (%)</th>
+                            <th class="col-amount py-4 px-4 xl:px-6 font-medium text-right w-40">預算分配 (TWD)</th>
+                            <th class="col-action no-print py-4 px-4 xl:px-6 font-medium text-center w-28">操作</th>
                         </tr>
                     </thead>
-                    <tbody id="budgetTableBody" class="text-sm">
-                        <!-- Table Rows Generated Here -->
+                    <tbody id="budgetTableBody" class="text-sm block lg:table-row-group space-y-3 lg:space-y-0">
+                        <!-- Table Rows / Mobile Cards Generated Here -->
                     </tbody>
                 </table>
             </div>
-            <!-- 新增自訂工程項目 -->
-            <div class="mt-6 p-6 border border-dashed border-gray-300 rounded-lg bg-gray-50/50 print:hidden">
+
+            <!-- Print-Only Footer Note -->
+            <div class="print-only-flex justify-between items-center mt-4 pt-2 text-gray-500" style="font-size: 8pt; letter-spacing: 0.04em;">
+                <span>※ 本表金額依實際裝修坪數與設定工項配比試算，實際報價以正式工程合約及施工圖說為準。</span>
+                <span>INTOCANAAN DESIGN</span>
+            </div>
+
+            <!-- 新增自訂工程項目 (Hidden on Print) -->
+            <div id="customItemSection" class="no-print mt-6 p-4 sm:p-6 border border-dashed border-gray-300 rounded-lg bg-gray-50/50">
                 <h3 class="text-sm font-bold text-brand-black tracking-wide mb-4 flex items-center gap-2">
-                    <i data-lucide="plus-circle" class="w-4 h-4"></i> 新增自訂工程項目
+                    <i data-lucide="plus-circle" class="w-4 h-4 shrink-0"></i> 新增自訂工程項目
                 </h3>
                 <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
                     <div class="md:col-span-3">
                         <label class="block text-xs text-brand-gray mb-1" for="newItemName">工程項目名稱</label>
-                        <input type="text" id="newItemName" maxlength="50" placeholder="例如：景觀工程" class="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:border-brand-black"/>
+                        <input type="text" id="newItemName" maxlength="50" placeholder="例如：景觀工程" class="w-full min-h-[42px] border border-gray-300 rounded px-3 py-2 text-sm bg-white focus:outline-none focus:border-brand-black"/>
                     </div>
                     <div class="md:col-span-5">
                         <label class="block text-xs text-brand-gray mb-1" for="newItemDesc">工程規畫重點與執行細節</label>
-                        <input type="text" id="newItemDesc" maxlength="300" placeholder="請輸入規畫重點" class="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:border-brand-black"/>
+                        <input type="text" id="newItemDesc" maxlength="300" placeholder="請輸入規畫重點" class="w-full min-h-[42px] border border-gray-300 rounded px-3 py-2 text-sm bg-white focus:outline-none focus:border-brand-black"/>
                     </div>
                     <div class="md:col-span-2">
                         <label class="block text-xs text-brand-gray mb-1" for="newItemRatio">預算配比 (%)</label>
-                        <input type="number" id="newItemRatio" value="0.5" min="0" max="100" step="0.5" class="w-full border border-gray-300 rounded px-3 py-2 text-sm text-right focus:outline-none focus:border-brand-black"/>
+                        <input type="number" id="newItemRatio" value="0.5" min="0" max="100" step="0.5" inputmode="decimal" class="w-full min-h-[42px] border border-gray-300 rounded px-3 py-2 text-sm text-right bg-white focus:outline-none focus:border-brand-black tabular-nums"/>
                     </div>
                     <div class="md:col-span-2">
-                        <button onclick="addCustomItem()" class="w-full py-2 px-4 bg-brand-black text-white text-sm tracking-widest hover:bg-gray-800 transition-colors">新增項目</button>
+                        <button onclick="addCustomItem()" class="w-full min-h-[42px] py-2 px-4 bg-brand-black text-white text-sm tracking-widest hover:bg-gray-800 active:bg-gray-900 transition-colors rounded-sm">新增項目</button>
                     </div>
                 </div>
-                <p class="text-xs text-gray-500 mt-3">提示：「工程項目」與「規畫重點」可直接在表格內編輯，離開欄位即自動儲存。新增項目時，其他已啟用項目會依比例自動調降，總配比維持 100%。預算配比以 0.5% 為單位，未達單位的尾數會自動歸入「其他工程」。已鎖定的項目不會被自動調整。自訂項目可使用右側垃圾桶圖示刪除。</p>
+                <p class="text-xs text-gray-500 mt-3 leading-relaxed">提示：「工程項目」與「規畫重點」可直接在表格內編輯，離開欄位即自動儲存。新增項目時，其他已啟用項目會依比例自動調降，總配比維持 100%。預算配比以 0.5% 為單位，未達單位的尾數會自動歸入「其他工程」。已鎖定的項目不會被自動調整。自訂項目可使用垃圾桶圖示刪除。</p>
             </div>
 
         </div>
     </div>
 
-    <!-- Cloud Project Modal -->
-    <div id="cloudModal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm transition-opacity">
-        <div class="bg-white p-8 max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl border border-gray-200">
-            <div class="flex justify-between items-center mb-6 border-b pb-4">
-                <div>
-                    <h2 class="text-xl font-bold uppercase tracking-widest text-brand-black flex items-center gap-2">
-                        <i data-lucide="library" class="w-5 h-5"></i> Google Drive 雲端專案庫
+    <!-- Cloud Project Modal (Hidden on Print) -->
+    <div id="cloudModal" class="no-print hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm transition-opacity">
+        <div class="bg-white p-4 sm:p-8 max-w-2xl w-full max-h-[88dvh] flex flex-col shadow-2xl border border-gray-200 rounded-sm">
+            <div class="flex justify-between items-start sm:items-center gap-3 mb-4 sm:mb-6 border-b pb-3 sm:pb-4">
+                <div class="min-w-0">
+                    <h2 class="text-base sm:text-xl font-bold uppercase tracking-wider sm:tracking-widest text-brand-black flex items-center gap-2">
+                        <i data-lucide="library" class="w-5 h-5 shrink-0"></i> <span class="truncate">Google Drive 雲端專案庫</span>
                     </h2>
                     <p class="text-xs text-gray-500 mt-1">讀取儲存在您雲端硬碟中的專案檔案</p>
                 </div>
-                <button onclick="closeCloudModal()" class="text-gray-400 hover:text-brand-black transition-colors p-2">
+                <button onclick="closeCloudModal()" aria-label="關閉視窗" class="text-gray-400 hover:text-brand-black transition-colors p-2 min-w-[40px] min-h-[40px] flex items-center justify-center shrink-0">
                     <i data-lucide="x" class="w-6 h-6"></i>
                 </button>
             </div>
-            <div id="cloudProjectList" class="flex-1 overflow-y-auto space-y-3 pr-2 custom-scrollbar">
+            <div id="cloudProjectList" class="flex-1 overflow-y-auto space-y-3 pr-1 sm:pr-2 custom-scrollbar">
                 <!-- Data populated here -->
             </div>
         </div>
@@ -321,6 +732,19 @@
         let googleAccessToken = null;
         let driveFilesList = [];
 
+        function resetAuthState(statusText) {
+            googleAccessToken = null;
+            const statusEl = document.getElementById('cloudStatusText');
+            const iconEl = document.getElementById('cloudIcon');
+            const btnTextEl = document.getElementById('authBtnText');
+            if (statusEl) statusEl.innerText = statusText || '未連線';
+            if (iconEl) {
+                iconEl.classList.remove('text-green-500');
+                iconEl.classList.add('text-gray-400');
+            }
+            if (btnTextEl) btnTextEl.innerText = 'Google 授權登入';
+        }
+
         function initGoogleAuth() {
             try {
                 if (typeof google !== 'undefined' && google.accounts) {
@@ -334,8 +758,7 @@
                                 document.getElementById('cloudIcon').classList.replace('text-gray-400', 'text-green-500');
                                 document.getElementById('authBtnText').innerText = '已授權';
                                 
-                                // 若 Modal 開著，自動刷新列表
-                                if(!document.getElementById('cloudModal').classList.contains('hidden')) {
+                                if (!document.getElementById('cloudModal').classList.contains('hidden')) {
                                     fetchDriveProjects();
                                 }
                             }
@@ -346,7 +769,7 @@
                         }
                     });
                 }
-            } catch(e) {
+            } catch (e) {
                 console.error("初始化 Token Client 失敗", e);
             }
         }
@@ -360,51 +783,58 @@
                 alert('Google SDK 尚未載入完成，請稍候。');
                 return;
             }
-            // 觸發登入/授權視窗
             tokenClient.requestAccessToken();
         }
 
-        // 儲存至 Google Drive
-        async function saveToGoogleDrive() {
+        async function saveToGoogleDrive(btnEl) {
             if (!googleAccessToken) {
-                handleGoogleAuth(); // 要求登入
+                handleGoogleAuth();
                 return;
             }
 
             const projName = state.projectName.trim();
             if (!projName) return alert("請先填寫「專案名稱」做為儲存識別！");
 
-            // 系統專用檔案識別後綴
             const fileName = `${projName}_IntocanaanBudget.json`;
             const fileContent = JSON.stringify(state, null, 2);
 
-            const btn = event.currentTarget;
-            const originalText = btn.innerHTML;
-            btn.innerHTML = `<i data-lucide="loader" class="w-4 h-4 animate-spin"></i> 上傳中...`;
-            lucide.createIcons();
+            const btn = btnEl || document.getElementById('saveDriveBtn');
+            const originalText = btn ? btn.innerHTML : '';
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = `<i data-lucide="loader" class="w-4 h-4 animate-spin shrink-0"></i> <span>上傳中...</span>`;
+                lucide.createIcons();
+            }
 
             try {
-                // 1. 搜尋是否已有同名檔案 (避免重複建立，改用更新)
                 const driveQuery = `name='${escapeDriveQuery(fileName)}' and trashed=false`;
                 const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(driveQuery)}`, {
                     headers: { Authorization: `Bearer ${googleAccessToken}` }
                 });
+
+                if (searchRes.status === 401) {
+                    resetAuthState('授權已過期');
+                    alert("Google 授權已過期，請重新點擊「Google 授權登入」。");
+                    return;
+                }
+                if (!searchRes.ok) throw new Error("搜尋雲端檔案失敗");
+
                 const searchData = await searchRes.json();
 
-                // 2. 準備 multipart 格式上傳
                 const metadata = { name: fileName, mimeType: 'application/json' };
                 const form = new FormData();
                 form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
                 form.append('file', new Blob([fileContent], { type: 'application/json' }));
 
                 let uploadUrl = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
-                let method = 'POST'; // 預設新增
+                let method = 'POST';
 
-                // 如果檔案已存在，取得 ID 並改用 PATCH 更新
                 if (searchData.files && searchData.files.length > 0) {
                     const fileId = searchData.files[0].id;
-                    uploadUrl = `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=multipart`;
-                    method = 'PATCH';
+                    if (/^[A-Za-z0-9_-]{10,128}$/.test(fileId)) {
+                        uploadUrl = `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=multipart`;
+                        method = 'PATCH';
+                    }
                 }
 
                 const uploadRes = await fetch(uploadUrl, {
@@ -413,21 +843,33 @@
                     body: form
                 });
 
+                if (uploadRes.status === 401) {
+                    resetAuthState('授權已過期');
+                    alert("Google 授權已過期，請重新登入。");
+                    return;
+                }
+
                 if (uploadRes.ok) {
-                    btn.innerHTML = `<i data-lucide="check" class="w-4 h-4"></i> 儲存成功`;
+                    if (btn) btn.innerHTML = `<i data-lucide="check" class="w-4 h-4 shrink-0"></i> <span>儲存成功</span>`;
                 } else {
                     throw new Error("上傳失敗");
                 }
             } catch (error) {
                 console.error("Google Drive API Error:", error);
-                alert("儲存失敗，請確認網路或重新授權。");
+                alert("儲存失敗，請確認網路連線或重新授權。");
+                if (btn) btn.innerHTML = originalText;
             } finally {
                 lucide.createIcons();
-                setTimeout(() => btn.innerHTML = originalText, 2000);
+                if (btn) {
+                    setTimeout(() => {
+                        btn.innerHTML = originalText;
+                        btn.disabled = false;
+                        lucide.createIcons();
+                    }, 2000);
+                }
             }
         }
 
-        // 讀取 Google Drive 專案清單
         window.openCloudModal = function() {
             document.getElementById('cloudModal').classList.remove('hidden');
             if (googleAccessToken) {
@@ -435,7 +877,7 @@
             } else {
                 document.getElementById('cloudProjectList').innerHTML = `
                     <div class="text-center py-10 text-gray-500">
-                        <button onclick="handleGoogleAuth()" class="px-6 py-2 bg-[#4285F4] text-white rounded shadow hover:bg-blue-600 transition mx-auto">
+                        <button onclick="handleGoogleAuth()" class="px-6 py-3 min-h-[44px] bg-[#4285F4] text-white text-sm rounded shadow hover:bg-blue-600 transition mx-auto">
                             點擊以授權存取 Google Drive
                         </button>
                     </div>`;
@@ -452,23 +894,28 @@
             lucide.createIcons();
 
             try {
-                // 搜尋檔名包含特定後綴的 JSON 檔
                 const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=name contains '_IntocanaanBudget.json' and trashed=false&fields=files(id, name, modifiedTime)&orderBy=modifiedTime desc`, {
                     headers: { Authorization: `Bearer ${googleAccessToken}` }
                 });
+                if (res.status === 401) {
+                    resetAuthState('授權已過期');
+                    listDiv.innerHTML = `<div class="text-center py-6 text-red-500 text-sm">授權已過期，請點擊上方「Google 授權登入」重新連線。</div>`;
+                    return;
+                }
+                if (!res.ok) throw new Error("Drive API Error");
                 const data = await res.json();
                 driveFilesList = data.files || [];
                 renderDriveList();
             } catch (error) {
                 console.error(error);
-                listDiv.innerHTML = `<div class="text-center py-4 text-red-500">讀取失敗，可能授權已過期，請重新整理頁面。</div>`;
+                listDiv.innerHTML = `<div class="text-center py-4 text-red-500 text-sm">讀取失敗，請確認網路或重新授權後再試。</div>`;
             }
         }
 
         function renderDriveList() {
             const listDiv = document.getElementById('cloudProjectList');
             if (driveFilesList.length === 0) {
-                listDiv.innerHTML = `<div class="text-center py-10 text-gray-400">您的雲端硬碟中目前沒有儲存的專案</div>`;
+                listDiv.innerHTML = `<div class="text-center py-10 text-gray-400 text-sm">您的雲端硬碟中目前沒有儲存的專案</div>`;
                 return;
             }
 
@@ -476,14 +923,15 @@
             driveFilesList.forEach(file => {
                 const dateStr = new Date(file.modifiedTime).toLocaleString('zh-TW', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
                 const displayName = file.name.replace('_IntocanaanBudget.json', '');
+                const safeId = escapeHtml(file.id);
                 
                 html += `
-                    <div class="flex items-center justify-between p-4 border border-gray-200 hover:border-brand-black transition-colors bg-gray-50">
-                        <div class="flex-1 cursor-pointer" onclick="downloadAndLoadDriveFile('${escapeHtml(file.id)}')">
-                            <h3 class="font-bold text-brand-black text-lg mb-1">${escapeHtml(displayName)}</h3>
-                            <p class="text-xs text-gray-500"><i data-lucide="clock" class="inline w-3 h-3 mr-1"></i>最後更新：${dateStr}</p>
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 sm:p-4 border border-gray-200 hover:border-brand-black transition-colors bg-gray-50 rounded-sm">
+                        <div class="flex-1 min-w-0 cursor-pointer" onclick="downloadAndLoadDriveFile('${safeId}')">
+                            <h3 class="font-bold text-brand-black text-base sm:text-lg mb-1 break-words">${escapeHtml(displayName)}</h3>
+                            <p class="text-xs text-gray-500"><i data-lucide="clock" class="inline w-3 h-3 mr-1"></i>最後更新：${escapeHtml(dateStr)}</p>
                         </div>
-                        <button onclick="downloadAndLoadDriveFile('${escapeHtml(file.id)}')" class="px-4 py-2 bg-brand-black text-white text-xs tracking-widest hover:bg-gray-800 transition rounded-sm">載入專案</button>
+                        <button onclick="downloadAndLoadDriveFile('${safeId}')" class="w-full sm:w-auto shrink-0 min-h-[40px] px-4 py-2 bg-brand-black text-white text-xs tracking-widest hover:bg-gray-800 active:bg-gray-900 transition rounded-sm">載入專案</button>
                     </div>
                 `;
             });
@@ -492,10 +940,20 @@
         }
 
         async function downloadAndLoadDriveFile(fileId) {
+            if (typeof fileId !== 'string' || !/^[A-Za-z0-9_-]{10,128}$/.test(fileId)) {
+                alert("無效的檔案識別碼。");
+                return;
+            }
             try {
                 const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
                     headers: { Authorization: `Bearer ${googleAccessToken}` }
                 });
+                if (res.status === 401) {
+                    resetAuthState('授權已過期');
+                    alert("Google 授權已過期，請重新登入。");
+                    return;
+                }
+                if (!res.ok) throw new Error("下載失敗");
                 const importedState = await res.json();
 
                 const clean = sanitizeState(importedState);
@@ -514,7 +972,7 @@
 
 
         // ----------------------------------------------------
-        // 2. 本機應用邏輯 (預算計算、圖表、表格)
+        // 2. 本機應用邏輯 (預算計算、圖表、表格、PDF 列印優化)
         // ----------------------------------------------------
 
         const PRESETS_DATA = {
@@ -575,9 +1033,14 @@
             return v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, max);
         }
 
+        function sanitizeFileName(name) {
+            const cleaned = cleanText(name, 80).replace(/[\\/:*?"<>|]/g, '_');
+            return cleaned || '新建裝修專案';
+        }
+
         function csvCell(v) {
             let s = String(v == null ? '' : v);
-            if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;           // 防止 CSV 公式注入
+            if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
             if (/[",\n\r]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
             return s;
         }
@@ -593,7 +1056,6 @@
             return id;
         }
 
-        // 驗證並清理匯入資料 (欄位結構與原本相同，另可含 isCustom)
         function sanitizeState(raw) {
             if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return null;
             if (raw.items.length === 0 || raw.items.length > 200) return null;
@@ -633,9 +1095,9 @@
             state = clean;
             document.getElementById('projectName').value = state.projectName;
             document.getElementById('area').value = state.area;
-            document.getElementById('areaSlider').value = state.area;
+            document.getElementById('areaSlider').value = Math.min(100, Math.max(10, state.area));
             document.getElementById('unitPriceInput').value = state.unitPrice;
-            document.getElementById('unitPriceSlider').value = state.unitPrice;
+            document.getElementById('unitPriceSlider').value = Math.min(200000, Math.max(1000, state.unitPrice));
             updateAll();
         }
 
@@ -643,6 +1105,7 @@
         // 工程項目：編輯 / 新增 / 刪除
         // ----------------------------------------------------
         window.autoResize = function(el) {
+            if (!el) return;
             el.style.height = 'auto';
             el.style.height = el.scrollHeight + 'px';
         }
@@ -653,11 +1116,11 @@
             let v = field === 'name'
                 ? cleanText(el.value, 50).replace(/\s*[\r\n]+\s*/g, ' ')
                 : cleanText(el.value, 300);
-            if (field === 'name' && !v) v = item.name;   // 名稱不可為空
+            if (field === 'name' && !v) v = item.name;
             item[field] = v;
             el.value = v;
-            if (el.nextElementSibling) el.nextElementSibling.textContent = v;  // 列印用文字同步
-            renderCharts();   // 僅更新圖表標籤，避免表格重繪造成游標跳走
+            if (el.nextElementSibling) el.nextElementSibling.textContent = v;
+            renderCharts();
         }
 
         window.addCustomItem = function() {
@@ -668,13 +1131,14 @@
             if (!name) { alert('請輸入工程項目名稱'); nameEl.focus(); return; }
             if (state.items.length >= 200) { alert('工程項目數量已達上限 (200)'); return; }
             const desc = cleanText(descEl.value, 300);
-            const ratio = Math.max(0, Math.min(100, parseFloat(ratioEl.value) || 0));
+            const rawRatio = parseFloat(ratioEl.value);
+            const ratio = Number.isFinite(rawRatio) ? Math.max(0, Math.min(100, rawRatio)) : 0;
 
             const id = generateItemId(new Set(state.items.map(i => i.id)));
             const item = { id, name, desc, ratio: 0, isEnabled: true, isCustom: true };
             state.items.push(item);
 
-            handleRatioChange(id, ratio);   // 依 0.5% 單位配置，其他未鎖定項目自動調整
+            handleRatioChange(id, ratio);
 
             nameEl.value = ''; descEl.value = ''; ratioEl.value = RATIO_STEP;
         }
@@ -697,11 +1161,10 @@
         // ----------------------------------------------------
         // 配比核心邏輯：0.5% 單位去尾數 / 項目鎖定 / 其他工程補差額
         // ----------------------------------------------------
-        const RATIO_STEP = 0.5;   // 每項工程配比最小單位 (預設 0.5%)
+        const RATIO_STEP = 0.5;
         const round2 = (v) => Math.round(v * 100) / 100;
-        const floorStep = (v) => Math.floor(v / RATIO_STEP + 1e-9) * RATIO_STEP;   // 自動去尾數
+        const floorStep = (v) => Math.floor(v / RATIO_STEP + 1e-9) * RATIO_STEP;
 
-        // 負責吸收差額的項目：優先「其他工程」；若其停用/鎖定，改用最後一個未鎖定的內建項目
         function getAbsorber() {
             const active = state.items.filter(i => i.isEnabled);
             const other = active.find(i => i.id === 'other' && !i.isLocked);
@@ -710,7 +1173,6 @@
             return [...free].reverse().find(i => !i.isCustom) || free[free.length - 1] || null;
         }
 
-        // 調整配比時，將 delta 依比例分給(delta<0)或向(delta>0)未鎖定項目取得；各項調整量去尾數，尾數留給補差額項目
         function redistribute(delta, flex, absorber) {
             const total = flex.reduce((s, i) => s + i.ratio, 0);
             if (total <= 0 || delta === 0) return;
@@ -721,25 +1183,25 @@
             });
         }
 
-        // 讓補差額項目 = 100% - 其他項目合計；若不足(<0)則由未鎖定的大項目每次扣 0.5% 補足
         function settleAbsorber(excludeId) {
             const absorber = getAbsorber();
             if (!absorber) return;
             const others = state.items.filter(i => i.isEnabled && i !== absorber);
             let rest = round2(others.reduce((s, i) => s + i.ratio, 0));
             let guard = 0;
-            while (rest > 100 + 1e-9 && guard++ < 1000) {
+            while (rest > 100 + 1e-9 && guard++ < 5000) {
                 const cand = others.filter(i => !i.isLocked && i.id !== excludeId && i.ratio > 0)
                                    .sort((a, b) => b.ratio - a.ratio)[0];
                 if (!cand) break;
-                const cut = Math.min(RATIO_STEP, cand.ratio);
+                const excess = round2(rest - 100);
+                const step = excess > 10 ? Math.max(RATIO_STEP, floorStep(excess / 2)) : RATIO_STEP;
+                const cut = Math.min(step, cand.ratio);
                 cand.ratio = round2(cand.ratio - cut);
                 rest = round2(rest - cut);
             }
             absorber.ratio = Math.max(0, round2(100 - rest));
         }
 
-        // 未鎖定項目去尾數 (鎖定項目與補差額項目除外)，再由補差額項目承接差額
         function normalizeRatios() {
             const absorber = getAbsorber();
             state.items.forEach(i => {
@@ -772,30 +1234,45 @@
                 const flex = state.items.filter(p => p.isEnabled && !p.isLocked && p.id !== id);
                 const flexTotal = flex.reduce((s, i) => s + i.ratio, 0);
                 const restore = floorStep(Math.min(target._savedRatio || RATIO_STEP, flexTotal));
-                target.ratio = restore;   // 若為補差額項目，稍後由 settleAbsorber 重新計算
+                target.ratio = restore;
                 redistribute(restore, flex, absorber);
             }
             settleAbsorber(id);
             updateAll();
         }
 
-        window.handleRatioChange = function(id, newRatioValue) {
+        function computeRatioUpdate(id, newRatioValue) {
             const target = state.items.find(p => p.id === id);
-            if (!target || !target.isEnabled || target.isLocked || target === getAbsorber()) { updateAll(); return; }
+            if (!target || !target.isEnabled || target.isLocked || target === getAbsorber()) return false;
             const absorber = getAbsorber();
             const flex = state.items.filter(p => p.isEnabled && !p.isLocked && p.id !== id);
-            if (flex.length === 0) { updateAll(); return; }
+            if (flex.length === 0) return false;
             const flexTotal = flex.reduce((s, i) => s + i.ratio, 0);
-            let newRatio = floorStep(Math.max(0, Math.min(100, parseFloat(newRatioValue) || 0)));
-            newRatio = Math.min(newRatio, floorStep(target.ratio + flexTotal));   // 不可超過未鎖定項目可提供的額度
+            const parsed = parseFloat(newRatioValue);
+            let newRatio = floorStep(Math.max(0, Math.min(100, Number.isFinite(parsed) ? parsed : 0)));
+            newRatio = Math.min(newRatio, floorStep(target.ratio + flexTotal));
             const delta = newRatio - target.ratio;
             target.ratio = newRatio;
             redistribute(delta, flex, absorber);
             settleAbsorber(id);
+            return true;
+        }
+
+        window.handleRatioInput = function(id, newRatioValue) {
+            if (!computeRatioUpdate(id, newRatioValue)) return;
+            calculateTotals();
+            syncTableValuesInPlace();
+            renderCharts();
+        }
+
+        window.handleRatioChange = function(id, newRatioValue) {
+            computeRatioUpdate(id, newRatioValue);
             updateAll();
         }
 
         let barChartInstance = null;
+        let lastCompactChartMode = null;
+        let isPrintingMode = false;
         const formatCurrency = (val) => new Intl.NumberFormat('zh-TW').format(Math.round(val));
 
         window.initApp = function() {
@@ -810,7 +1287,6 @@
             document.getElementById('unitPriceInput').value = data.unitPrice;
             document.getElementById('unitPriceSlider').value = data.unitPrice;
 
-            // 自訂項目與已鎖定項目保留其配比；其餘內建項目套用預設配比 (必要時等比縮放)
             const fixed = state.items.filter(i => i.isCustom || i.isLocked);
             fixed.forEach(i => { if (!i.isEnabled) i.ratio = i._savedRatio || 0; i.isEnabled = true; });
             const fixedTotal = fixed.reduce((s, i) => s + i.ratio, 0);
@@ -818,33 +1294,67 @@
             const presetSum = free.reduce((s, i) => s + (data.ratios[i.id] || 0), 0);
             const factor = (fixedTotal > 0 && presetSum > 0) ? Math.max(0, 100 - fixedTotal) / presetSum : 1;
             free.forEach(item => { item.ratio = (data.ratios[item.id] || 0) * factor; item.isEnabled = true; });
-            normalizeRatios();   // 去尾數，差額歸入其他工程
+            normalizeRatios();
 
-            document.querySelectorAll('.preset-btn').forEach(btn => btn.classList.replace('border-brand-black', 'border-gray-300'));
-            document.getElementById(`btnPreset-${type}`).classList.replace('border-gray-300', 'border-brand-black');
+            document.querySelectorAll('.preset-btn').forEach(btn => {
+                btn.classList.remove('border-brand-black', 'ring-1', 'ring-brand-black', 'bg-gray-50');
+                btn.classList.add('border-gray-300');
+            });
+            const activeBtn = document.getElementById(`btnPreset-${type}`);
+            if (activeBtn) {
+                activeBtn.classList.remove('border-gray-300');
+                activeBtn.classList.add('border-brand-black', 'ring-1', 'ring-brand-black', 'bg-gray-50');
+            }
             updateAll();
         }
 
         window.updateState = function() {
-            state.projectName = document.getElementById('projectName').value;
-            state.area = Math.max(1, Number(document.getElementById('area').value) || 1);
+            state.projectName = cleanText(document.getElementById('projectName').value, 100);
+            const parsedArea = Number(document.getElementById('area').value);
+            state.area = Number.isFinite(parsedArea) ? Math.min(100000, Math.max(1, parsedArea)) : 1;
+            document.getElementById('area').value = state.area;
+            document.getElementById('areaSlider').value = Math.min(100, Math.max(10, state.area));
             updateAll();
         }
 
         window.updateUnitPrice = function(val) {
-            state.unitPrice = Math.max(1, Number(val));
+            const parsedPrice = Number(val);
+            state.unitPrice = Number.isFinite(parsedPrice) ? Math.min(10000000, Math.max(1, parsedPrice)) : 9000;
             document.getElementById('unitPriceInput').value = state.unitPrice;
-            document.getElementById('unitPriceSlider').value = state.unitPrice;
+            document.getElementById('unitPriceSlider').value = Math.min(200000, Math.max(1000, state.unitPrice));
             updateAll();
         }
 
+        function syncPrintSummaryValues(netTotal, managementFee, tax, grossTotal) {
+            const safeProjName = state.projectName.trim() || '新建裝修專案';
+            const setText = (id, text) => {
+                const el = document.getElementById(id);
+                if (el) el.textContent = text;
+            };
+            setText('printProjectName', safeProjName);
+            setText('printArea', formatCurrency(state.area));
+            setText('printUnitPrice', formatCurrency(state.unitPrice));
+            setText('printGrossTotal', formatCurrency(grossTotal));
+            setText('printNetTotal', formatCurrency(netTotal));
+            setText('printManagement', formatCurrency(managementFee));
+            setText('printTax', formatCurrency(tax));
 
-        function updateAll() {
-            settleAbsorber();   // 其他工程自動補足差額
+            setText('printTableProjectName', safeProjName);
+            setText('printTableArea', formatCurrency(state.area));
+            setText('printTableGrossTotal', formatCurrency(grossTotal));
+
+            setText('printSubtotalAmount', formatCurrency(netTotal));
+            setText('printMgmtRowAmount', formatCurrency(managementFee));
+            setText('printTaxRowAmount', formatCurrency(tax));
+            setText('printGrandTotalAmount', formatCurrency(grossTotal));
+        }
+
+        function calculateTotals() {
+            settleAbsorber();
             const netTotal = Math.round(state.area * state.unitPrice);
             const managementFee = Math.round(netTotal * 0.1);
             const tax = Math.round((netTotal + managementFee) * 0.05);
-            const grossTotal = netTotal + managementFee + tax; 
+            const grossTotal = netTotal + managementFee + tax;
 
             const activeItems = state.items.filter(i => i.isEnabled);
             let runningTotal = 0;
@@ -863,82 +1373,319 @@
             document.getElementById('sumManagement').textContent = 'NT$ ' + formatCurrency(managementFee);
             document.getElementById('sumTax').textContent = 'NT$ ' + formatCurrency(tax);
             document.getElementById('sumGrossTotal').textContent = formatCurrency(grossTotal);
-            
+
+            syncPrintSummaryValues(netTotal, managementFee, tax, grossTotal);
+        }
+
+        function updateAll() {
+            calculateTotals();
             renderTable();
             renderCharts();
+        }
+
+        function syncTableValuesInPlace() {
+            const tbody = document.getElementById('budgetTableBody');
+            if (!tbody) return;
+            let totalRatio = 0;
+            let totalAmount = 0;
+            state.items.forEach(item => {
+                if (item.isEnabled) {
+                    totalRatio = round2(totalRatio + item.ratio);
+                    totalAmount += (item.amount || 0);
+                }
+                const row = tbody.querySelector(`tr[data-item-id="${CSS.escape(item.id)}"]`);
+                if (!row) return;
+                const numInput = row.querySelector('.item-ratio-input');
+                const printRatioEl = row.querySelector('.print-ratio-text');
+                const sliderInput = row.querySelector('.item-ratio-slider');
+                const amountEl = row.querySelector('.item-amount-text');
+                if (numInput && document.activeElement !== numInput) {
+                    numInput.value = item.ratio.toFixed(1);
+                }
+                if (printRatioEl) {
+                    printRatioEl.textContent = item.ratio.toFixed(1);
+                }
+                if (sliderInput) {
+                    sliderInput.value = item.ratio;
+                }
+                if (amountEl) {
+                    amountEl.textContent = formatCurrency(item.amount || 0);
+                }
+            });
+            const printSubtotalRatioEl = document.getElementById('printSubtotalRatio');
+            const printSubtotalAmountEl = document.getElementById('printSubtotalAmount');
+            if (printSubtotalRatioEl) printSubtotalRatioEl.textContent = totalRatio.toFixed(1);
+            if (printSubtotalAmountEl) printSubtotalAmountEl.textContent = formatCurrency(totalAmount);
         }
 
         function renderTable() {
             const tbody = document.getElementById('budgetTableBody');
             const absorber = getAbsorber();
             let html = '', index = 1;
+            let totalRatio = 0;
+            let totalAmount = 0;
+
             state.items.forEach((item) => {
                 const isOff = !item.isEnabled;
+                if (!isOff) {
+                    totalRatio = round2(totalRatio + item.ratio);
+                    totalAmount += (item.amount || 0);
+                }
                 const sid = escapeHtml(item.id);
                 const safeName = escapeHtml(item.name);
                 const safeDesc = escapeHtml(item.desc);
                 const isAbsorber = item === absorber;
                 const isLocked = !!item.isLocked && item.isEnabled;
-                const mkBadge = (t) => `<span class="inline-block mt-1 mr-1 text-[10px] px-2 py-0.5 border border-gray-300 rounded text-brand-gray print:hidden">${t}</span>`;
+                const mkBadge = (t) => `<span class="no-print inline-block mt-1 mr-1 text-[10px] px-2 py-0.5 border border-gray-300 rounded text-brand-gray">${t}</span>`;
                 const badge = (item.isCustom ? mkBadge('自訂') : '') + (isLocked ? mkBadge('已鎖定') : '') + (isAbsorber ? mkBadge('自動補差額') : '');
                 const ratioDisabled = isOff || isLocked || isAbsorber;
                 const lockBtn = (!isOff && !isAbsorber)
-                    ? `<button onclick="toggleLock('${sid}')" title="${isLocked ? '解除鎖定配比' : '鎖定配比'}" class="${isLocked ? 'text-brand-black' : 'text-gray-400'} hover:text-black p-2"><i data-lucide="${isLocked ? 'lock' : 'unlock'}" class="w-5 h-5 mx-auto"></i></button>`
+                    ? `<button onclick="toggleLock('${sid}')" title="${isLocked ? '解除鎖定配比' : '鎖定配比'}" aria-label="${isLocked ? '解除鎖定配比' : '鎖定配比'}" class="no-print ${isLocked ? 'text-brand-black' : 'text-gray-400'} hover:text-black p-2 min-w-[38px] min-h-[38px] inline-flex items-center justify-center"><i data-lucide="${isLocked ? 'lock' : 'unlock'}" class="w-4 h-4 sm:w-5 sm:h-5"></i></button>`
                     : '';
+                const toggleBtn = `<button onclick="handleToggle('${sid}')" title="${isOff ? '啟用' : '停用'}" aria-label="${isOff ? '啟用項目' : '停用項目'}" class="no-print text-gray-400 hover:text-black p-2 min-w-[38px] min-h-[38px] inline-flex items-center justify-center"><i data-lucide="${isOff ? 'eye-off' : 'eye'}" class="w-4 h-4 sm:w-5 sm:h-5"></i></button>`;
                 const delBtn = item.isCustom
-                    ? `<button onclick="deleteItem('${sid}')" title="刪除此自訂項目" class="text-gray-400 hover:text-red-600 p-2"><i data-lucide="trash-2" class="w-5 h-5 mx-auto"></i></button>`
+                    ? `<button onclick="deleteItem('${sid}')" title="刪除此自訂項目" aria-label="刪除此自訂項目" class="no-print text-gray-400 hover:text-red-600 p-2 min-w-[38px] min-h-[38px] inline-flex items-center justify-center"><i data-lucide="trash-2" class="w-4 h-4 sm:w-5 sm:h-5"></i></button>`
                     : '';
+                const idxStr = String(index++).padStart(2, '0');
+
                 html += `
-                <tr class="border-b border-gray-200 ${isOff ? 'opacity-40 bg-gray-50' : (isLocked ? 'bg-amber-50/60' : 'bg-white hover:bg-gray-50')}">
-                    <td class="py-5 px-6 text-center">${String(index++).padStart(2, '0')}</td>
-                    <td class="py-5 px-6 font-bold">
-                        <input type="text" maxlength="50" value="${safeName}" onchange="handleItemEdit('${sid}','name',this)" aria-label="工程項目名稱" class="w-full font-bold bg-transparent border border-gray-200 rounded px-2 py-1 focus:outline-none focus:border-brand-black print:hidden">
-                        <span class="hidden print:block font-bold">${safeName}</span>
-                        ${badge}
-                    </td>
-                    <td class="py-5 px-6 text-gray-500 text-sm">
-                        <textarea rows="2" maxlength="300" onchange="handleItemEdit('${sid}','desc',this)" oninput="autoResize(this)" aria-label="工程規畫重點" class="autosize w-full text-sm text-gray-500 bg-transparent border border-gray-200 rounded px-2 py-1 resize-none overflow-hidden focus:outline-none focus:border-brand-black print:hidden">${safeDesc}</textarea>
-                        <span class="hidden print:block whitespace-pre-wrap">${safeDesc}</span>
-                    </td>
-                    <td class="py-5 px-6">
-                        <div class="flex flex-col items-end gap-2">
-                            <div class="flex items-center gap-1">
-                                <input type="number" value="${item.ratio.toFixed(1)}" step="0.5" onchange="handleRatioChange('${sid}', this.value)" ${ratioDisabled ? 'disabled' : ''} class="w-16 bg-transparent border rounded px-2 py-1 text-sm text-right print:border-none print:p-0">
-                                <span>%</span>
-                            </div>
-                            <input type="range" min="0" max="100" step="0.5" value="${item.ratio}" oninput="handleRatioChange('${sid}', this.value)" ${ratioDisabled ? 'disabled' : ''} class="w-full print:hidden">
+                <tr data-item-id="${sid}" class="block lg:table-row border border-gray-200 lg:border-0 lg:border-b rounded-lg lg:rounded-none p-4 lg:p-0 shadow-xs lg:shadow-none ${isOff ? 'is-disabled-print opacity-45 bg-gray-50' : (isLocked ? 'bg-amber-50/60' : 'bg-white hover:bg-gray-50')}">
+                    <!-- 項次 -->
+                    <td class="col-idx flex items-center justify-between pb-2.5 mb-3 border-b border-gray-100 lg:table-cell lg:py-5 lg:px-4 xl:px-6 lg:mb-0 lg:border-b-0 lg:text-center">
+                        <span class="text-xs font-bold tracking-widest text-brand-gray lg:text-brand-black lg:text-sm lg:font-normal">
+                            <span class="no-print lg:hidden">項次 </span>${idxStr}
+                        </span>
+                        <div class="item-actions no-print flex items-center gap-0.5 lg:hidden">
+                            ${lockBtn}${toggleBtn}${delBtn}
                         </div>
                     </td>
-                    <td class="py-5 px-6 text-right font-bold tracking-wide">$ ${formatCurrency(item.amount || 0)}</td>
-                    <td class="py-5 px-6 text-center print:hidden">
-                        <div class="flex items-center justify-center">
-                            ${lockBtn}
-                            <button onclick="handleToggle('${sid}')" title="${isOff ? '啟用' : '停用'}" class="text-gray-400 hover:text-black p-2"><i data-lucide="${isOff ? 'eye-off' : 'eye'}" class="w-5 h-5 mx-auto"></i></button>
-                            ${delBtn}
+
+                    <!-- 工程項目 -->
+                    <td class="col-name block lg:table-cell mb-3 lg:mb-0 lg:py-5 lg:px-4 xl:px-6 font-bold">
+                        <span class="no-print block text-xs font-medium text-brand-gray mb-1 lg:hidden">工程項目</span>
+                        <input type="text" maxlength="50" value="${safeName}" onchange="handleItemEdit('${sid}','name',this)" aria-label="工程項目名稱" class="no-print w-full min-h-[38px] font-bold bg-transparent border border-gray-200 rounded px-2.5 py-1.5 focus:outline-none focus:border-brand-black">
+                        <span class="print-only-block font-bold">${safeName}</span>
+                        <div class="item-badges no-print flex flex-wrap">${badge}</div>
+                    </td>
+
+                    <!-- 工程規畫重點 -->
+                    <td class="col-desc block lg:table-cell mb-3 lg:mb-0 lg:py-5 lg:px-4 xl:px-6 text-gray-500 text-sm">
+                        <span class="no-print block text-xs font-medium text-brand-gray mb-1 lg:hidden">工程規畫重點與執行細節</span>
+                        <textarea rows="2" maxlength="300" onchange="handleItemEdit('${sid}','desc',this)" oninput="autoResize(this)" aria-label="工程規畫重點" class="autosize no-print w-full text-sm text-gray-600 lg:text-gray-500 bg-transparent border border-gray-200 rounded px-2.5 py-1.5 resize-none overflow-hidden focus:outline-none focus:border-brand-black">${safeDesc}</textarea>
+                        <span class="print-only-block whitespace-pre-wrap">${safeDesc}</span>
+                    </td>
+
+                    <!-- 預算配比 (%) -->
+                    <td class="col-ratio block lg:table-cell mb-3 lg:mb-0 lg:py-5 lg:px-4 xl:px-6">
+                        <div class="no-print flex flex-col lg:items-end gap-1.5">
+                            <div class="flex items-center justify-between lg:justify-end gap-2 w-full">
+                                <span class="text-xs font-medium text-brand-gray lg:hidden">預算配比 (%)</span>
+                                <div class="flex items-center gap-1">
+                                    <input type="number" value="${item.ratio.toFixed(1)}" min="0" max="100" step="0.5" inputmode="decimal" onchange="handleRatioChange('${sid}', this.value)" ${ratioDisabled ? 'disabled' : ''} aria-label="預算配比百分比" class="item-ratio-input w-20 lg:w-16 min-h-[36px] bg-transparent border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums focus:outline-none focus:border-brand-black">
+                                    <span class="text-sm font-medium">%</span>
+                                </div>
+                            </div>
+                            <input type="range" min="0" max="100" step="0.5" value="${item.ratio}" oninput="handleRatioInput('${sid}', this.value)" onchange="handleRatioChange('${sid}', this.value)" ${ratioDisabled ? 'disabled' : ''} aria-label="調整預算配比滑桿" class="item-ratio-slider w-full">
+                        </div>
+                        <span class="print-only-inline tabular-nums"><span class="print-ratio-text">${item.ratio.toFixed(1)}</span><span class="print-unit-gap">%</span></span>
+                    </td>
+
+                    <!-- 預算分配 (TWD) -->
+                    <td class="col-amount flex items-center justify-between pt-2.5 border-t border-gray-100 lg:border-t-0 lg:pt-5 lg:table-cell lg:py-5 lg:px-4 xl:px-6 lg:text-right font-bold tracking-wide">
+                        <span class="no-print text-xs font-medium text-brand-gray lg:hidden">預算分配 (TWD)</span>
+                        <span class="text-base lg:text-sm tabular-nums"><span class="print-currency-gap" style="margin-right: 0.35em;">$</span><span class="item-amount-text">${formatCurrency(item.amount || 0)}</span></span>
+                    </td>
+
+                    <!-- 操作 (桌機版欄位，列印完全移除) -->
+                    <td class="col-action no-print hidden lg:table-cell lg:py-5 lg:px-4 xl:px-6 text-center">
+                        <div class="flex items-center justify-center gap-0.5">
+                            ${lockBtn}${toggleBtn}${delBtn}
                         </div>
                     </td>
                 </tr>`;
             });
+
+            const netTotal = Math.round(state.area * state.unitPrice);
+            const managementFee = Math.round(netTotal * 0.1);
+            const tax = Math.round((netTotal + managementFee) * 0.05);
+            const grossTotal = netTotal + managementFee + tax;
+
+            // Print-Only Aligned Financial Summary Footer Rows
+            html += `
+                <tr class="print-only-row print-subtotal-row">
+                    <td class="col-idx font-bold">小計</td>
+                    <td class="col-name font-bold">工程造價（未稅）</td>
+                    <td class="col-desc">已啟用工程項目配比與未稅金額加總</td>
+                    <td class="col-ratio font-bold tabular-nums"><span id="printSubtotalRatio">${totalRatio.toFixed(1)}</span><span class="print-unit-gap">%</span></td>
+                    <td class="col-amount font-bold tabular-nums"><span class="print-currency-gap">$</span><span id="printSubtotalAmount">${formatCurrency(totalAmount)}</span></td>
+                </tr>
+                <tr class="print-only-row print-extra-row">
+                    <td class="col-idx">—</td>
+                    <td class="col-name font-medium">工程監管費（10%）</td>
+                    <td class="col-desc">工程管理、監造與現場協調費用</td>
+                    <td class="col-ratio tabular-nums">10.0<span class="print-unit-gap">%</span></td>
+                    <td class="col-amount font-medium tabular-nums"><span class="print-currency-gap">$</span><span id="printMgmtRowAmount">${formatCurrency(managementFee)}</span></td>
+                </tr>
+                <tr class="print-only-row print-extra-row">
+                    <td class="col-idx">—</td>
+                    <td class="col-name font-medium">營業稅（5%）</td>
+                    <td class="col-desc">依工程造價與監管費合計加計 5% 營業稅</td>
+                    <td class="col-ratio tabular-nums">5.0<span class="print-unit-gap">%</span></td>
+                    <td class="col-amount font-medium tabular-nums"><span class="print-currency-gap">$</span><span id="printTaxRowAmount">${formatCurrency(tax)}</span></td>
+                </tr>
+                <tr class="print-only-row print-grandtotal-row">
+                    <td class="col-idx font-bold">總計</td>
+                    <td class="col-name font-bold">專案總承攬金額</td>
+                    <td class="col-desc">含工程造價、監管費及營業稅之總金額</td>
+                    <td class="col-ratio font-bold">—</td>
+                    <td class="col-amount font-bold tabular-nums"><span class="print-currency-gap">$</span><span id="printGrandTotalAmount">${formatCurrency(grossTotal)}</span></td>
+                </tr>
+            `;
+
             tbody.innerHTML = html;
             lucide.createIcons();
             tbody.querySelectorAll('textarea.autosize').forEach(autoResize);
         }
 
+        function isCompactChart() {
+            if (isPrintingMode) return false;
+            return window.innerWidth < 768;
+        }
+
         function renderCharts() {
             const activeItems = state.items.filter(i => i.isEnabled);
+            const compact = isCompactChart();
+            const container = document.getElementById('chartContainer');
+
+            if (container) {
+                if (isPrintingMode) {
+                    container.style.height = '315px';
+                } else if (compact) {
+                    container.style.height = Math.max(380, activeItems.length * 28) + 'px';
+                } else {
+                    container.style.height = '';
+                }
+            }
+
+            if (barChartInstance && lastCompactChartMode !== compact) {
+                barChartInstance.destroy();
+                barChartInstance = null;
+            }
+            lastCompactChartMode = compact;
+
             const ctx = document.getElementById('barChart').getContext('2d');
             if (barChartInstance) {
                 barChartInstance.data.labels = activeItems.map(i => i.name);
                 barChartInstance.data.datasets[0].data = activeItems.map(i => i.amount);
-                barChartInstance.update();
+                barChartInstance.update('none');
+                if (isPrintingMode) {
+                    barChartInstance.resize();
+                }
             } else {
                 barChartInstance = new Chart(ctx, {
                     type: 'bar',
-                    data: { labels: activeItems.map(i => i.name), datasets: [{ data: activeItems.map(i => i.amount), backgroundColor: '#111827', hoverBackgroundColor: '#374151' }] },
-                    options: { maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { grid: { display: false } }, y: { grid: { borderDash: [2, 2] } } } }
+                    data: {
+                        labels: activeItems.map(i => i.name),
+                        datasets: [{
+                            data: activeItems.map(i => i.amount),
+                            backgroundColor: '#111827',
+                            hoverBackgroundColor: '#374151',
+                            borderRadius: 2,
+                            maxBarThickness: compact ? 18 : 34
+                        }]
+                    },
+                    options: {
+                        indexAxis: compact ? 'y' : 'x',
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        animation: isPrintingMode ? false : undefined,
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                callbacks: {
+                                    label: (context) => ' NT$ ' + formatCurrency(context.parsed[compact ? 'x' : 'y'])
+                                }
+                            }
+                        },
+                        scales: compact ? {
+                            x: {
+                                grid: { borderDash: [2, 2] },
+                                ticks: {
+                                    maxTicksLimit: 4,
+                                    font: { size: 11 },
+                                    callback: (val) => val >= 10000 ? (val / 10000) + '萬' : formatCurrency(val)
+                                }
+                            },
+                            y: {
+                                grid: { display: false },
+                                ticks: {
+                                    autoSkip: false,
+                                    font: { size: 11 }
+                                }
+                            }
+                        } : {
+                            x: {
+                                grid: { display: false },
+                                ticks: {
+                                    autoSkip: false,
+                                    maxRotation: 45,
+                                    minRotation: 30,
+                                    font: { size: 10.5 }
+                                }
+                            },
+                            y: {
+                                grid: { borderDash: [2, 2] },
+                                ticks: {
+                                    font: { size: 10.5 },
+                                    callback: (val) => formatCurrency(val)
+                                }
+                            }
+                        }
+                    }
                 });
             }
         }
+
+        // 列印前/列印後自動切換圖表與版面，確保第一頁總覽與圖表同頁、第二頁純淨明細
+        function enterPrintLayout() {
+            if (isPrintingMode) return;
+            isPrintingMode = true;
+            calculateTotals();
+            if (barChartInstance) {
+                barChartInstance.destroy();
+                barChartInstance = null;
+            }
+            renderCharts();
+        }
+
+        function exitPrintLayout() {
+            if (!isPrintingMode) return;
+            isPrintingMode = false;
+            if (barChartInstance) {
+                barChartInstance.destroy();
+                barChartInstance = null;
+            }
+            renderCharts();
+        }
+
+        window.printBudgetPDF = function() {
+            enterPrintLayout();
+            window.print();
+        };
+
+        window.addEventListener('beforeprint', enterPrintLayout);
+        window.addEventListener('afterprint', exitPrintLayout);
+
+        let resizeTimer = null;
+        window.addEventListener('resize', () => {
+            if (isPrintingMode) return;
+            clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(() => {
+                if (lastCompactChartMode !== isCompactChart()) {
+                    renderCharts();
+                }
+            }, 150);
+        });
 
         // --- 本機匯出功能 ---
         window.exportToCSV = function() {
@@ -946,14 +1693,22 @@
             csvContent += `${csvCell(state.projectName)},${state.area},${state.unitPrice}\n\n工程項目,百分比(%),預算金額(TWD)\n`;
             state.items.filter(i => i.isEnabled).forEach(i => csvContent += `${csvCell(i.name)},${i.ratio.toFixed(2)}%,${i.amount}\n`);
             const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
             const link = document.createElement("a");
-            link.href = URL.createObjectURL(blob); link.download = `${state.projectName}_預算表.csv`; link.click();
+            link.href = url;
+            link.download = `${sanitizeFileName(state.projectName)}_預算表.csv`;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
         }
 
         window.exportToLocalJSON = function() {
             const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+            const url = URL.createObjectURL(blob);
             const link = document.createElement("a");
-            link.href = URL.createObjectURL(blob); link.download = `${state.projectName}_預算表.json`; link.click();
+            link.href = url;
+            link.download = `${sanitizeFileName(state.projectName)}_預算表.json`;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
         }
 
         window.importFromLocalJSON = function(event) {
